@@ -1,0 +1,75 @@
+package ma.emsi.dentagest.service;
+
+import ma.emsi.dentagest.dao.InMemoryDataStore;
+import ma.emsi.dentagest.exception.RendezVousChevauchementException;
+import ma.emsi.dentagest.exception.ValidationException;
+import ma.emsi.dentagest.model.RendezVous;
+import ma.emsi.dentagest.model.StatutRendezVous;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Suite de tests unitaires JUnit 5 pour {@link AgendaService}.
+ * Vérifie la détection des chevauchements d'agenda et la structuration Map<LocalDate, List<RendezVous>>.
+ */
+class AgendaServiceTest {
+
+    private AgendaService agendaService;
+
+    @BeforeEach
+    void setUp() {
+        InMemoryDataStore.resetAndSeed();
+        agendaService = new AgendaService();
+    }
+
+    @Test
+    @DisplayName("Modélisation de l'agenda d'un dentiste sous forme Map<LocalDate, List<RendezVous>>")
+    void testConstruireAgendaDentisteMap() {
+        Map<LocalDate, List<RendezVous>> agendaDrAlami = agendaService.construireAgendaDentiste(2);
+
+        assertNotNull(agendaDrAlami, "L'agenda ne doit pas être nul");
+        assertFalse(agendaDrAlami.isEmpty(), "L'agenda du Dr. Alami doit contenir des dates");
+        assertTrue(agendaDrAlami.containsKey(LocalDate.now()),
+                "L'agenda doit contenir les rendez-vous prévus aujourd'hui");
+
+        List<RendezVous> rdvsAujourdhui = agendaDrAlami.get(LocalDate.now());
+        assertEquals(3, rdvsAujourdhui.size(), "Le Dr. Alami a 3 rendez-vous programmés aujourd'hui");
+    }
+
+    @Test
+    @DisplayName("Détection de chevauchement horaire : lève RendezVousChevauchementException")
+    void testPlanifierRendezVousChevauchement() {
+        // Dr Alami (id=2) a déjà un RDV aujourd'hui de 09:00 à 09:30
+        LocalDateTime creneauEnConflit = LocalDate.now().atTime(9, 15);
+        RendezVous rdvConflit = new RendezVous(
+                null, 1, 2, creneauEnConflit, 30,
+                "Consultation en conflit horaire", StatutRendezVous.PLANIFIE, "Test conflit"
+        );
+
+        assertThrows(RendezVousChevauchementException.class,
+                () -> agendaService.planifierRendezVous(rdvConflit),
+                "Un créneau qui chevauche 09:00-09:30 doit lever RendezVousChevauchementException");
+    }
+
+    @Test
+    @DisplayName("Planification valide d'un rendez-vous sur un créneau libre")
+    void testPlanifierRendezVousValide() throws RendezVousChevauchementException, ValidationException {
+        LocalDateTime creneauLibre = LocalDate.now().atTime(16, 30);
+        RendezVous rdvValide = new RendezVous(
+                null, 3, 2, creneauLibre, 30,
+                "Contrôle annuel", StatutRendezVous.PLANIFIE, "Créneau disponible"
+        );
+
+        RendezVous cree = agendaService.planifierRendezVous(rdvValide);
+        assertNotNull(cree.getId());
+        assertEquals(4, agendaService.obtenirRendezVousDuJour(2).size());
+    }
+}
