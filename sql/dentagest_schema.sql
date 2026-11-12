@@ -185,12 +185,14 @@ CREATE TABLE document_medical (
 --    admin / admin123
 --    dr.alami / dent123
 --    dr.bennani / dent123
---    sec.salma / sec123 )
+--    sec.salma / sec123
+--    dr.ayoub / dent123 )
 INSERT INTO utilisateur (nom, prenom, cin, telephone, email, adresse, username, password_hash, role, specialite, numero_ordre, poste, prime, niveau_acces, actif) VALUES
 ('EL FASSI', 'Karim', 'AB102030', '0661102030', 'k.elfassi@dentagest.ma', 'Bd Zerktouni, Casablanca', 'admin', SHA2('admin123', 256), 'ADMINISTRATEUR', NULL, NULL, NULL, 0.00, 3, TRUE),
 ('ALAMI', 'Youssef', 'BE445566', '0661445566', 'y.alami@dentagest.ma', 'Quartier Maarif, Casablanca', 'dr.alami', SHA2('dent123', 256), 'DENTISTE', 'Chirurgie Dentaire & Implantologie', 'ONMD-1042', NULL, 0.00, 2, TRUE),
 ('BENNANI', 'Nadia', 'BK778899', '0662778899', 'n.bennani@dentagest.ma', ' Quartier Gauthier, Casablanca', 'dr.bennani', SHA2('dent123', 256), 'DENTISTE', 'Orthodontie & Esthétique', 'ONMD-2089', NULL, 0.00, 2, TRUE),
-('TAZI', 'Salma', 'BH334455', '0663334455', 's.tazi@dentagest.ma', '2 Mars, Casablanca', 'sec.salma', SHA2('sec123', 256), 'SECRETAIRE', NULL, NULL, 'Secrétaire Médicale Principale', 1200.00, 1, TRUE);
+('TAZI', 'Salma', 'BH334455', '0663334455', 's.tazi@dentagest.ma', '2 Mars, Casablanca', 'sec.salma', SHA2('sec123', 256), 'SECRETAIRE', NULL, NULL, 'Secrétaire Médicale Principale', 1200.00, 1, TRUE),
+('AYOUB', 'Docteur', 'BK909011', '0661909011', 'dr.ayoub@dentagest.ma', 'Bd d''Anfa, Casablanca', 'dr.ayoub', SHA2('dent123', 256), 'DENTISTE', 'Parodontologie & Esthétique Dentaire', 'ONMD-3055', NULL, 0.00, 2, TRUE);
 
 -- 2. Patients
 INSERT INTO patient (numero_dossier, nom, prenom, cin, date_naissance, sexe, telephone, email, adresse, groupe_sanguin, assurance, antecedents_medicaux, allergies, date_inscription) VALUES

@@ -14,6 +14,7 @@ Application complète de gestion de cabinet dentaire développée en **Java 21 /
 | Profil | Nom d'utilisateur | Mot de passe |
 | :--- | :--- | :--- |
 | **Administrateur** | `admin` | `admin123` |
+| **Chirurgien-Dentiste** | `dr.ayoub` | `dent123` |
 | **Chirurgien-Dentiste** | `dr.alami` | `dent123` |
 | **Chirurgien-Dentiste** | `dr.bennani` | `dent123` |
 | **Secrétaire Médicale** | `sec.salma` | `sec123` |

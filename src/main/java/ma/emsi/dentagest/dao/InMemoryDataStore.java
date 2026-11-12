@@ -74,11 +74,16 @@ public final class InMemoryDataStore {
                 "s.tazi@dentagest.ma", "2 Mars, Casablanca",
                 "sec.salma", PasswordUtils.hashPassword("sec123"),
                 "Secrétaire Médicale Principale", new BigDecimal("1200.00"), true, LocalDateTime.now().minusMonths(3));
+        Dentiste d3 = new Dentiste(5, "AYOUB", "Docteur", "BK909011", "0661909011",
+                "dr.ayoub@dentagest.ma", "Bd d'Anfa, Casablanca",
+                "dr.ayoub", PasswordUtils.hashPassword("dent123"),
+                "Parodontologie & Esthétique Dentaire", "ONMD-3055", true, LocalDateTime.now().minusMonths(1));
 
         UTILISATEURS.put(admin.getId(), admin);
         UTILISATEURS.put(d1.getId(), d1);
         UTILISATEURS.put(d2.getId(), d2);
         UTILISATEURS.put(sec.getId(), sec);
+        UTILISATEURS.put(d3.getId(), d3);
 
         // 2. Patients
         Patient p1 = new Patient(1, "DOS-2026-001", "MANSOURI", "Amine", "BK512340",

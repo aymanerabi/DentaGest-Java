@@ -78,6 +78,10 @@ class StatistiquesEtCollectionsTest {
     @Test
     @DisplayName("Authentification SHA-256 (RG-08) et contrôle d'accès par rôle (RBAC)")
     void testAuthentificationEtRbac() throws AuthentificationException {
+        Utilisateur drAyoub = authService.authentifier("dr.ayoub", "dent123");
+        assertInstanceOf(Dentiste.class, drAyoub);
+        assertEquals(RoleUtilisateur.DENTISTE, drAyoub.getRole());
+
         Utilisateur dentiste = authService.authentifier("dr.alami", "dent123");
         assertInstanceOf(Dentiste.class, dentiste);
         assertEquals(RoleUtilisateur.DENTISTE, dentiste.getRole());

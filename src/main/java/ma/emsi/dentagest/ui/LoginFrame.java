@@ -114,10 +114,12 @@ public class LoginFrame extends JFrame {
         ));
 
         JButton btnAdmin = creerBoutonDemo("Admin (admin)", "admin", "admin123");
-        JButton btnDent1 = creerBoutonDemo("Dentiste (dr.alami)", "dr.alami", "dent123");
+        JButton btnDentAyoub = creerBoutonDemo("Dr. Ayoub (dr.ayoub)", "dr.ayoub", "dent123");
+        JButton btnDent1 = creerBoutonDemo("Dr. Alami (dr.alami)", "dr.alami", "dent123");
         JButton btnSec = creerBoutonDemo("Secrétaire (sec.salma)", "sec.salma", "sec123");
 
         demoPanel.add(btnAdmin);
+        demoPanel.add(btnDentAyoub);
         demoPanel.add(btnDent1);
         demoPanel.add(btnSec);
 

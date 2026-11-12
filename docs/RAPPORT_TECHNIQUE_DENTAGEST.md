@@ -372,7 +372,7 @@ L'écran d'authentification permet de saisir les identifiants ou d'utiliser les 
 | Rôle RBAC | Identifiant | Mot de passe | Droits d'accès dans l'interface |
 | :--- | :--- | :--- | :--- |
 | **Administrateur** | `admin` | `admin123` | Accès intégral : Tableau de bord, Patients, Agenda, Consultations & PDF, Caisse, Administration & Empreintes SHA-256. |
-| **Chirurgien-Dentiste** | `dr.alami` / `dr.bennani` | `dent123` | Tableau de bord, Dossiers Patients, Agenda personnel, **Consultations cliniques, Actes FDI, Ordonnances & Certificats PDF**, Caisse. |
+| **Chirurgien-Dentiste** | `dr.ayoub` / `dr.alami` / `dr.bennani` | `dent123` | Tableau de bord, Dossiers Patients, Agenda personnel, **Consultations cliniques, Actes FDI, Ordonnances & Certificats PDF**, Caisse. |
 | **Secrétaire Médicale** | `sec.salma` | `sec123` | Tableau de bord, Dossiers Patients, Agenda & Rendez-vous, Facturation & Caisse (accès restreint : pas d'accès à la saisie clinique médicale). |
 
 ### 5.3 Guide par Écran

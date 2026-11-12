@@ -3,6 +3,7 @@ package ma.emsi.dentagest.service;
 import ma.emsi.dentagest.dao.UtilisateurDAO;
 import ma.emsi.dentagest.dao.UtilisateurDAOImpl;
 import ma.emsi.dentagest.exception.AuthentificationException;
+import ma.emsi.dentagest.exception.ValidationException;
 import ma.emsi.dentagest.model.Dentiste;
 import ma.emsi.dentagest.model.RoleUtilisateur;
 import ma.emsi.dentagest.model.Utilisateur;
@@ -13,8 +14,8 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Service métier gérant l'authentification sécurisée (hachage SHA-256 selon RG-08)
- * et le contrôle d'accès basé sur les rôles (RBAC).
+ * Service métier gérant l'authentification sécurisée (hachage SHA-256 selon RG-08),
+ * le contrôle d'accès basé sur les rôles (RBAC) et la création de comptes utilisateurs.
  */
 public class AuthentificationService {
 
@@ -58,6 +59,39 @@ public class AuthentificationService {
 
         this.utilisateurConnecte = user;
         return user;
+    }
+
+    /**
+     * Crée un nouveau compte utilisateur après validation et hachage SHA-256 du mot de passe (RG-08).
+     */
+    public Utilisateur creerCompteUtilisateur(Utilisateur nouvelUtilisateur, String motDePasseClair)
+            throws ValidationException {
+        if (nouvelUtilisateur == null) {
+            throw new ValidationException("Les informations du compte utilisateur sont requises.");
+        }
+        if (nouvelUtilisateur.getNom() == null || nouvelUtilisateur.getNom().trim().length() < 2) {
+            throw new ValidationException("Le nom est obligatoire.");
+        }
+        if (nouvelUtilisateur.getPrenom() == null || nouvelUtilisateur.getPrenom().trim().length() < 2) {
+            throw new ValidationException("Le prénom est obligatoire.");
+        }
+        if (nouvelUtilisateur.getCin() == null || nouvelUtilisateur.getCin().isBlank()) {
+            throw new ValidationException("Le numéro CIN est obligatoire.");
+        }
+        if (nouvelUtilisateur.getUsername() == null || nouvelUtilisateur.getUsername().trim().length() < 3) {
+            throw new ValidationException("Le nom d'utilisateur doit contenir au moins 3 caractères.");
+        }
+        if (motDePasseClair == null || motDePasseClair.length() < 4) {
+            throw new ValidationException("Le mot de passe doit contenir au moins 4 caractères.");
+        }
+        if (utilisateurDAO.findByUsername(nouvelUtilisateur.getUsername().trim()).isPresent()) {
+            throw new ValidationException("Cet identifiant (" + nouvelUtilisateur.getUsername() + ") est déjà utilisé.");
+        }
+
+        nouvelUtilisateur.setUsername(nouvelUtilisateur.getUsername().trim());
+        nouvelUtilisateur.setPasswordHash(PasswordUtils.hashPassword(motDePasseClair));
+        nouvelUtilisateur.setActif(true);
+        return utilisateurDAO.create(nouvelUtilisateur);
     }
 
     /**
