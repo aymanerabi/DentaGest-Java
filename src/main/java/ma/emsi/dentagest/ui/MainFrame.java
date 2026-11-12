@@ -7,17 +7,30 @@ import ma.emsi.dentagest.util.DatabaseConnection;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.RoundRectangle2D;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
- * Fenêtre principale de l'application DentaGest.
- * Adapte dynamiquement les modules accessibles selon le profil de l'utilisateur connecté
- * (Administrateur, Chirurgien-Dentiste ou Secrétaire Médicale).
+ * Fenêtre principale moderne de DentaGest avec barre de navigation latérale (Sidebar SaaS)
+ * et adaptation dynamique des modules selon le rôle RBAC de l'utilisateur connecté.
  */
 public class MainFrame extends JFrame {
 
     private final AuthentificationService authService;
     private final Utilisateur utilisateurConnecte;
     private final JLabel lblStatus = new JLabel("Prêt.");
+    private final JLabel lblPageTitle = new JLabel("Tableau de Bord & Statistiques");
+
+    private final CardLayout cardLayout = new CardLayout();
+    private final JPanel contentCards = new JPanel(cardLayout);
+    private final List<SidebarButton> sidebarButtons = new ArrayList<>();
 
     private DashboardPanel dashboardPanel;
     private PatientPanel patientPanel;
@@ -29,50 +42,29 @@ public class MainFrame extends JFrame {
         this.authService = authService;
         this.utilisateurConnecte = utilisateurConnecte;
 
-        setTitle("DentaGest - Système de Gestion de Cabinet Dentaire ["
-                + utilisateurConnecte.getNomComplet() + " - " + utilisateurConnecte.getRole().getLibelle() + "]");
+        setTitle("DentaGest Pro — " + utilisateurConnecte.getNomComplet()
+                + " (" + utilisateurConnecte.getRole().getLibelle() + ")");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(1340, 820);
-        setMinimumSize(new Dimension(1120, 700));
+        setSize(1380, 840);
+        setMinimumSize(new Dimension(1150, 720));
         setLocationRelativeTo(null);
 
         initialiserInterface();
     }
 
     private void initialiserInterface() {
-        JPanel root = new JPanel(new BorderLayout());
+        JPanel root = new JPanel(new BorderLayout(0, 0));
         root.setBackground(UITheme.BG_LIGHT);
 
-        // 1. Barre d'en-tête supérieure avec profil utilisateur et bouton de déconnexion
-        JPanel topHeader = new JPanel(new BorderLayout(15, 0));
-        topHeader.setBackground(UITheme.PRIMARY_DARK);
-        topHeader.setBorder(BorderFactory.createEmptyBorder(12, 20, 12, 20));
+        // 1. Barre latérale gauche (Sidebar Navigation)
+        JPanel sidebar = construireSidebar();
+        root.add(sidebar, BorderLayout.WEST);
 
-        JLabel lblApp = new JLabel("DENTAGEST — Cabinet Dentaire Informatisé");
-        lblApp.setFont(new Font("Segoe UI", Font.BOLD, 19));
-        lblApp.setForeground(Color.WHITE);
+        // 2. Zone centrale (Top Bar + CardLayout des vues + Status Bar)
+        JPanel mainArea = new JPanel(new BorderLayout(0, 0));
+        mainArea.setBackground(UITheme.BG_LIGHT);
 
-        JPanel rightProfile = new JPanel(new FlowLayout(FlowLayout.RIGHT, 12, 0));
-        rightProfile.setOpaque(false);
-
-        JLabel lblUser = new JLabel("Connecté : " + utilisateurConnecte.getNomComplet()
-                + "  |  Profil : " + utilisateurConnecte.getRole().getLibelle());
-        lblUser.setFont(UITheme.FONT_BOLD);
-        lblUser.setForeground(new Color(215, 240, 250));
-
-        JButton btnDeconnexion = UITheme.creerBouton("Déconnexion", UITheme.DANGER);
-        btnDeconnexion.addActionListener(e -> seDeconnecter());
-
-        rightProfile.add(lblUser);
-        rightProfile.add(btnDeconnexion);
-
-        topHeader.add(lblApp, BorderLayout.WEST);
-        topHeader.add(rightProfile, BorderLayout.EAST);
-        root.add(topHeader, BorderLayout.NORTH);
-
-        // 2. Conteneur à onglets adapté au rôle (RBAC)
-        JTabbedPane tabbedPane = new JTabbedPane();
-        tabbedPane.setFont(UITheme.FONT_BOLD);
+        mainArea.add(construireTopBar(), BorderLayout.NORTH);
 
         Runnable synchroniserTousLesModules = this::synchroniserModules;
 
@@ -81,61 +73,219 @@ public class MainFrame extends JFrame {
         agendaPanel = new AgendaPanel(authService, utilisateurConnecte, this::mettreAJourStatut, synchroniserTousLesModules);
         caissePanel = new CaissePanel(this::mettreAJourStatut, synchroniserTousLesModules);
 
-        tabbedPane.addTab("  Tableau de Bord  ", dashboardPanel);
-        tabbedPane.addTab("  Dossiers Patients  ", patientPanel);
-        tabbedPane.addTab("  Agenda & Rendez-vous  ", agendaPanel);
+        contentCards.setBackground(UITheme.BG_LIGHT);
+        contentCards.add(dashboardPanel, "DASHBOARD");
+        contentCards.add(patientPanel, "PATIENTS");
+        contentCards.add(agendaPanel, "AGENDA");
 
-        // Contrôle d'accès RBAC : Le module clinique (Consultations, Actes, Ordonnances & Certificats PDF)
-        // est strictement réservé aux Chirurgiens-Dentistes et aux Administrateurs.
         if (authService.aAccesAuModule(utilisateurConnecte, "CONSULTATIONS")) {
             consultationPanel = new ConsultationPanel(authService, utilisateurConnecte,
                     this::mettreAJourStatut, synchroniserTousLesModules);
-            tabbedPane.addTab("  Consultations & Ordonnances PDF  ", consultationPanel);
+            contentCards.add(consultationPanel, "CONSULTATIONS");
         }
 
-        tabbedPane.addTab("  Facturation & Caisse  ", caissePanel);
+        contentCards.add(caissePanel, "CAISSE");
 
-        // Module d'administration des comptes utilisateurs (réservé à l'Administrateur)
         if (utilisateurConnecte.getRole() == RoleUtilisateur.ADMINISTRATEUR) {
-            tabbedPane.addTab("  Administration & Sécurité (RG-08)  ", construirePanneauAdministration());
+            contentCards.add(construirePanneauAdministration(), "ADMIN");
         }
 
-        root.add(tabbedPane, BorderLayout.CENTER);
+        mainArea.add(contentCards, BorderLayout.CENTER);
+        mainArea.add(construireStatusBar(), BorderLayout.SOUTH);
 
-        // 3. Barre d'état inférieure (Status Bar)
+        root.add(mainArea, BorderLayout.CENTER);
+        setContentPane(root);
+    }
+
+    private JPanel construireSidebar() {
+        JPanel sidebar = new JPanel(new BorderLayout(0, 12));
+        sidebar.setBackground(UITheme.PRIMARY_DARK);
+        sidebar.setPreferredSize(new Dimension(260, getHeight()));
+        sidebar.setBorder(BorderFactory.createEmptyBorder(20, 16, 20, 16));
+
+        // En-tête Logo + Profil Utilisateur
+        JPanel topBrandAndUser = new JPanel();
+        topBrandAndUser.setOpaque(false);
+        topBrandAndUser.setLayout(new BoxLayout(topBrandAndUser, BoxLayout.Y_AXIS));
+
+        JLabel lblLogo = new JLabel("✚  DENTAGEST PRO");
+        lblLogo.setFont(new Font("Segoe UI", Font.BOLD, 19));
+        lblLogo.setForeground(Color.WHITE);
+        lblLogo.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel lblSub = new JLabel("Gestion Clinique & Dentaire");
+        lblSub.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+        lblSub.setForeground(new Color(148, 163, 184));
+        lblSub.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        topBrandAndUser.add(lblLogo);
+        topBrandAndUser.add(Box.createVerticalStrut(3));
+        topBrandAndUser.add(lblSub);
+        topBrandAndUser.add(Box.createVerticalStrut(20));
+
+        // Carte profil utilisateur connecté
+        JPanel userCard = new JPanel(new BorderLayout(10, 2)) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(new Color(30, 41, 59));
+                g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 14, 14));
+                g2.dispose();
+            }
+        };
+        userCard.setOpaque(false);
+        userCard.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+        userCard.setAlignmentX(Component.LEFT_ALIGNMENT);
+        userCard.setMaximumSize(new Dimension(240, 68));
+
+        // Avatar avec initiales
+        String initiales = extraireInitiales(utilisateurConnecte);
+        JLabel avatar = new JLabel(initiales, SwingConstants.CENTER) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setColor(UITheme.ACCENT);
+                g2.fill(new Ellipse2D.Float(0, 0, 38, 38));
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
+        avatar.setPreferredSize(new Dimension(38, 38));
+        avatar.setFont(new Font("Segoe UI", Font.BOLD, 14));
+        avatar.setForeground(Color.WHITE);
+
+        JPanel userTexts = new JPanel(new GridLayout(2, 1, 0, 2));
+        userTexts.setOpaque(false);
+        JLabel lblName = new JLabel(utilisateurConnecte.getNomComplet());
+        lblName.setFont(new Font("Segoe UI", Font.BOLD, 12));
+        lblName.setForeground(Color.WHITE);
+
+        JLabel lblRole = new JLabel(utilisateurConnecte.getRole().getLibelle());
+        lblRole.setFont(new Font("Segoe UI", Font.PLAIN, 11));
+        lblRole.setForeground(new Color(56, 189, 248));
+
+        userTexts.add(lblName);
+        userTexts.add(lblRole);
+
+        userCard.add(avatar, BorderLayout.WEST);
+        userCard.add(userTexts, BorderLayout.CENTER);
+        topBrandAndUser.add(userCard);
+
+        sidebar.add(topBrandAndUser, BorderLayout.NORTH);
+
+        // Menu de navigation vertical
+        JPanel navList = new JPanel();
+        navList.setOpaque(false);
+        navList.setLayout(new BoxLayout(navList, BoxLayout.Y_AXIS));
+
+        JLabel lblMenuSection = new JLabel("MODULES CLINIQUES");
+        lblMenuSection.setFont(new Font("Segoe UI", Font.BOLD, 10));
+        lblMenuSection.setForeground(new Color(100, 116, 139));
+        lblMenuSection.setBorder(BorderFactory.createEmptyBorder(6, 8, 8, 0));
+        lblMenuSection.setAlignmentX(Component.LEFT_ALIGNMENT);
+        navList.add(lblMenuSection);
+
+        ajouterBoutonMenu(navList, "📊  Tableau de Bord", "DASHBOARD", "Tableau de Bord & Statistiques", true);
+        ajouterBoutonMenu(navList, "👥  Dossiers Patients", "PATIENTS", "Gestion des Dossiers Patients", false);
+        ajouterBoutonMenu(navList, "📅  Agenda & Rendez-vous", "AGENDA", "Agenda des Praticiens & Rendez-vous", false);
+
+        if (authService.aAccesAuModule(utilisateurConnecte, "CONSULTATIONS")) {
+            ajouterBoutonMenu(navList, "🩺  Consultations & PDF", "CONSULTATIONS",
+                    "Consultations Cliniques, Actes FDI & Documents PDF", false);
+        }
+
+        ajouterBoutonMenu(navList, "💳  Facturation & Caisse", "CAISSE",
+                "Facturation Patient & Caisse Transactionnelle", false);
+
+        if (utilisateurConnecte.getRole() == RoleUtilisateur.ADMINISTRATEUR) {
+            navList.add(Box.createVerticalStrut(12));
+            JLabel lblAdminSec = new JLabel("SÉCURITÉ & SYSTÈME");
+            lblAdminSec.setFont(new Font("Segoe UI", Font.BOLD, 10));
+            lblAdminSec.setForeground(new Color(100, 116, 139));
+            lblAdminSec.setBorder(BorderFactory.createEmptyBorder(6, 8, 8, 0));
+            lblAdminSec.setAlignmentX(Component.LEFT_ALIGNMENT);
+            navList.add(lblAdminSec);
+
+            ajouterBoutonMenu(navList, "🔐  Comptes & Sécurité", "ADMIN",
+                    "Administration des Comptes & Hachage SHA-256 (RG-08)", false);
+        }
+
+        sidebar.add(navList, BorderLayout.CENTER);
+
+        // Bouton de déconnexion en bas de la Sidebar
+        JButton btnLogout = UITheme.creerBouton("⏻  Se déconnecter", UITheme.DANGER);
+        btnLogout.setPreferredSize(new Dimension(220, 40));
+        btnLogout.addActionListener(e -> seDeconnecter());
+        sidebar.add(btnLogout, BorderLayout.SOUTH);
+
+        return sidebar;
+    }
+
+    private void ajouterBoutonMenu(JPanel parent, String texte, String cardKey, String pageTitle, boolean actifParDefaut) {
+        SidebarButton btn = new SidebarButton(texte, actifParDefaut);
+        btn.setAlignmentX(Component.LEFT_ALIGNMENT);
+        btn.setMaximumSize(new Dimension(235, 44));
+        btn.addActionListener(e -> {
+            sidebarButtons.forEach(b -> b.setActif(false));
+            btn.setActif(true);
+            lblPageTitle.setText(pageTitle);
+            cardLayout.show(contentCards, cardKey);
+        });
+        sidebarButtons.add(btn);
+        parent.add(btn);
+        parent.add(Box.createVerticalStrut(6));
+    }
+
+    private JPanel construireTopBar() {
+        JPanel topBar = new JPanel(new BorderLayout());
+        topBar.setBackground(Color.WHITE);
+        topBar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, UITheme.BORDER_COLOR),
+                BorderFactory.createEmptyBorder(14, 24, 14, 24)
+        ));
+
+        lblPageTitle.setFont(UITheme.FONT_TITLE);
+        lblPageTitle.setForeground(UITheme.TEXT_DARK);
+
+        String dateJour = LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE dd MMMM yyyy", Locale.FRENCH));
+        JLabel lblDate = new JLabel("📅  " + Character.toUpperCase(dateJour.charAt(0)) + dateJour.substring(1));
+        lblDate.setFont(UITheme.FONT_BOLD);
+        lblDate.setForeground(UITheme.PRIMARY);
+
+        topBar.add(lblPageTitle, BorderLayout.WEST);
+        topBar.add(lblDate, BorderLayout.EAST);
+        return topBar;
+    }
+
+    private JPanel construireStatusBar() {
         JPanel statusBar = new JPanel(new BorderLayout());
         statusBar.setBackground(Color.WHITE);
         statusBar.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(1, 0, 0, 0, UITheme.BORDER_COLOR),
-                BorderFactory.createEmptyBorder(6, 16, 6, 16)
+                BorderFactory.createEmptyBorder(7, 20, 7, 20)
         ));
 
         lblStatus.setFont(UITheme.FONT_SMALL);
-        lblStatus.setForeground(UITheme.TEXT_DARK);
+        lblStatus.setForeground(UITheme.TEXT_MUTED);
 
         String etatDb = DatabaseConnection.isDatabaseAvailable()
-                ? "Base de données : MySQL 8 (Connectée)"
-                : "Base de données : Mode Mémoire Autonome (Jeu d'essai actif)";
+                ? "● MySQL 8 Connecté (JDBC PreparedStatement)"
+                : "● Mode Autonome en Mémoire Actif";
         JLabel lblDb = new JLabel(etatDb);
-        lblDb.setFont(UITheme.FONT_SMALL);
-        lblDb.setForeground(UITheme.PRIMARY);
+        lblDb.setFont(UITheme.FONT_BOLD);
+        lblDb.setForeground(UITheme.SUCCESS);
 
         statusBar.add(lblStatus, BorderLayout.WEST);
         statusBar.add(lblDb, BorderLayout.EAST);
-        root.add(statusBar, BorderLayout.SOUTH);
-
-        setContentPane(root);
+        return statusBar;
     }
 
     private JPanel construirePanneauAdministration() {
         JPanel panel = new JPanel(new BorderLayout(12, 12));
         panel.setBackground(UITheme.BG_LIGHT);
-        panel.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
-
-        JLabel lblTitre = new JLabel("Gestion des Comptes Utilisateurs & Empreintes Cryptographiques SHA-256 (RG-08)");
-        lblTitre.setFont(UITheme.FONT_TITLE);
-        lblTitre.setForeground(UITheme.PRIMARY_DARK);
-        panel.add(lblTitre, BorderLayout.NORTH);
+        panel.setBorder(BorderFactory.createEmptyBorder(18, 18, 18, 18));
 
         String[] cols = {"ID", "Nom Complet", "CIN", "Téléphone", "Identifiant", "Rôle RBAC", "Empreinte SHA-256 (RG-08)", "Statut"};
         var model = new javax.swing.table.DefaultTableModel(cols, 0) {
@@ -171,12 +321,12 @@ public class MainFrame extends JFrame {
         formCard.setBackground(Color.WHITE);
         formCard.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(UITheme.BORDER_COLOR),
-                BorderFactory.createEmptyBorder(12, 14, 12, 14)
+                BorderFactory.createEmptyBorder(14, 16, 14, 16)
         ));
 
         JLabel lblForm = new JLabel("Créer un Nouveau Compte Utilisateur");
         lblForm.setFont(UITheme.FONT_SUBTITLE);
-        lblForm.setForeground(UITheme.PRIMARY_DARK);
+        lblForm.setForeground(UITheme.TEXT_DARK);
         formCard.add(lblForm, BorderLayout.NORTH);
 
         JPanel fields = new JPanel(new GridBagLayout());
@@ -273,6 +423,12 @@ public class MainFrame extends JFrame {
         p.add(field, gbc);
     }
 
+    private String extraireInitiales(Utilisateur u) {
+        String n = u.getNom() != null && !u.getNom().isEmpty() ? u.getNom().substring(0, 1) : "D";
+        String p = u.getPrenom() != null && !u.getPrenom().isEmpty() ? u.getPrenom().substring(0, 1) : "G";
+        return (n + p).toUpperCase();
+    }
+
     private void synchroniserModules() {
         if (dashboardPanel != null) dashboardPanel.rafraichirDonneesAsynchrone();
         if (agendaPanel != null) agendaPanel.rechargerReferentielsEtAgenda();
@@ -289,5 +445,66 @@ public class MainFrame extends JFrame {
         LoginFrame loginFrame = new LoginFrame(authService);
         loginFrame.setVisible(true);
         dispose();
+    }
+
+    /**
+     * Bouton personnalisé de la barre latérale avec indicateur visuel d'onglet actif.
+     */
+    private static class SidebarButton extends JButton {
+        private boolean actif;
+        private boolean survol = false;
+
+        SidebarButton(String text, boolean actif) {
+            super(text);
+            this.actif = actif;
+            setFont(new Font("Segoe UI", Font.BOLD, 13));
+            setForeground(actif ? Color.WHITE : new Color(203, 213, 225));
+            setHorizontalAlignment(SwingConstants.LEFT);
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+            setFocusPainted(false);
+            setOpaque(false);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            setBorder(BorderFactory.createEmptyBorder(10, 16, 10, 14));
+
+            addMouseListener(new MouseAdapter() {
+                @Override
+                public void mouseEntered(MouseEvent e) {
+                    survol = true;
+                    repaint();
+                }
+
+                @Override
+                public void mouseExited(MouseEvent e) {
+                    survol = false;
+                    repaint();
+                }
+            });
+        }
+
+        void setActif(boolean actif) {
+            this.actif = actif;
+            setForeground(actif ? Color.WHITE : new Color(203, 213, 225));
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+            if (actif) {
+                g2.setColor(UITheme.PRIMARY);
+                g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 12, 12));
+                g2.setColor(new Color(56, 189, 248));
+                g2.fill(new RoundRectangle2D.Float(0, 8, 4, getHeight() - 16, 4, 4));
+            } else if (survol) {
+                g2.setColor(new Color(30, 41, 59));
+                g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 12, 12));
+            }
+
+            g2.dispose();
+            super.paintComponent(g);
+        }
     }
 }

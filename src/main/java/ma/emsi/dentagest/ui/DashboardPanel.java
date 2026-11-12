@@ -7,10 +7,12 @@ import ma.emsi.dentagest.service.StatistiquesService;
 import org.jfree.chart.ChartFactory;
 import org.jfree.chart.ChartPanel;
 import org.jfree.chart.JFreeChart;
+import org.jfree.chart.block.BlockBorder;
 import org.jfree.chart.plot.CategoryPlot;
 import org.jfree.chart.plot.PiePlot;
 import org.jfree.chart.plot.PlotOrientation;
 import org.jfree.chart.renderer.category.BarRenderer;
+import org.jfree.chart.renderer.category.StandardBarPainter;
 import org.jfree.data.category.DefaultCategoryDataset;
 import org.jfree.data.general.DefaultPieDataset;
 
@@ -22,7 +24,7 @@ import java.util.function.Consumer;
 
 /**
  * Écran central du Tableau de Bord (Dashboard) de DentaGest.
- * Affiche les indicateurs clés de performance (KPI) et les graphiques JFreeChart
+ * Affiche les cartes KPI arrondies et les graphiques JFreeChart au style plat moderne
  * calculés de manière asynchrone via {@link SwingWorker} et les Streams Java.
  */
 public class DashboardPanel extends JPanel {
@@ -37,46 +39,45 @@ public class DashboardPanel extends JPanel {
     private final JLabel lblTotalPatients = new JLabel("0");
     private final JLabel lblTotalConsultations = new JLabel("0");
 
-    private final JPanel chartsContainer = new JPanel(new GridLayout(1, 2, 16, 16));
+    private final JPanel chartsContainer = new JPanel(new GridLayout(1, 2, 18, 18));
 
     public DashboardPanel(Consumer<String> statusLogger) {
         this.statusLogger = statusLogger;
-        setLayout(new BorderLayout(15, 15));
+        setLayout(new BorderLayout(16, 16));
         setBackground(UITheme.BG_LIGHT);
-        setBorder(BorderFactory.createEmptyBorder(18, 18, 18, 18));
+        setBorder(BorderFactory.createEmptyBorder(20, 22, 20, 22));
         initialiserComposants();
         rafraichirDonneesAsynchrone();
     }
 
     private void initialiserComposants() {
-        // Barre supérieure avec titre et bouton d'actualisation
         JPanel topBar = new JPanel(new BorderLayout());
         topBar.setOpaque(false);
 
-        JLabel lblTitre = new JLabel("Tableau de Bord & Statistiques du Cabinet");
-        lblTitre.setFont(UITheme.FONT_TITLE);
-        lblTitre.setForeground(UITheme.PRIMARY_DARK);
+        JLabel lblSousTitre = new JLabel("Synthèse financière et activité clinique en temps réel (Java Streams & JFreeChart)");
+        lblSousTitre.setFont(UITheme.FONT_REGULAR);
+        lblSousTitre.setForeground(UITheme.TEXT_MUTED);
 
-        JButton btnActualiser = UITheme.creerBouton("Actualiser les statistiques", UITheme.PRIMARY);
+        JButton btnActualiser = UITheme.creerBouton("↻  Actualiser les données", UITheme.PRIMARY);
         btnActualiser.addActionListener(e -> rafraichirDonneesAsynchrone());
 
-        topBar.add(lblTitre, BorderLayout.WEST);
+        topBar.add(lblSousTitre, BorderLayout.WEST);
         topBar.add(btnActualiser, BorderLayout.EAST);
         add(topBar, BorderLayout.NORTH);
 
-        // Grille supérieure de 6 cartes KPI
-        JPanel kpiGrid = new JPanel(new GridLayout(2, 3, 14, 14));
+        // Grille supérieure de 6 cartes KPI modernes
+        JPanel kpiGrid = new JPanel(new GridLayout(2, 3, 16, 16));
         kpiGrid.setOpaque(false);
         kpiGrid.add(UITheme.creerCarteKpi("Chiffre d'Affaires Facturé", lblCaTotal, "Cumul hors factures annulées", UITheme.PRIMARY));
         kpiGrid.add(UITheme.creerCarteKpi("Total Encaissé (Caisse)", lblEncaisse, "Recettes effectivement perçues", UITheme.SUCCESS));
-        kpiGrid.add(UITheme.creerCarteKpi("Reste à Recouvrer (Créances)", lblReste, "Factures en attente de solde", UITheme.WARNING));
-        kpiGrid.add(UITheme.creerCarteKpi("Panier Moyen / Facture", lblMoyenneFacture, "Moyenne calculée via Java Stream", UITheme.ACCENT));
-        kpiGrid.add(UITheme.creerCarteKpi("Dossiers Patients Actifs", lblTotalPatients, "Patients inscrits au cabinet", UITheme.PRIMARY_DARK));
-        kpiGrid.add(UITheme.creerCarteKpi("Consultations Réalisées", lblTotalConsultations, "Visites cliniques enregistrées", UITheme.ACCENT));
+        kpiGrid.add(UITheme.creerCarteKpi("Reste à Recouvrer", lblReste, "Factures en attente de règlement", UITheme.WARNING));
+        kpiGrid.add(UITheme.creerCarteKpi("Panier Moyen / Facture", lblMoyenneFacture, "Calculé via Stream.average()", UITheme.ACCENT));
+        kpiGrid.add(UITheme.creerCarteKpi("Dossiers Patients Actifs", lblTotalPatients, "Patients inscrits au cabinet", new Color(99, 102, 241)));
+        kpiGrid.add(UITheme.creerCarteKpi("Consultations Réalisées", lblTotalConsultations, "Visites cliniques enregistrées", new Color(14, 165, 233)));
 
         chartsContainer.setOpaque(false);
 
-        JPanel centerPanel = new JPanel(new BorderLayout(15, 15));
+        JPanel centerPanel = new JPanel(new BorderLayout(18, 18));
         centerPanel.setOpaque(false);
         centerPanel.add(kpiGrid, BorderLayout.NORTH);
         centerPanel.add(chartsContainer, BorderLayout.CENTER);
@@ -84,10 +85,6 @@ public class DashboardPanel extends JPanel {
         add(centerPanel, BorderLayout.CENTER);
     }
 
-    /**
-     * Charge les agrégations financières et opérationnelles dans un thread d'arrière-plan
-     * {@link SwingWorker} afin de maintenir une fluidité parfaite de l'interface.
-     */
     public final void rafraichirDonneesAsynchrone() {
         if (statusLogger != null) {
             statusLogger.accept("Calcul asynchrone des statistiques et graphiques JFreeChart en cours...");
@@ -138,20 +135,20 @@ public class DashboardPanel extends JPanel {
     private void construireGraphiquesJFreeChart(DonneesDashboard d) {
         chartsContainer.removeAll();
 
-        // 1. Histogramme (BarChart) : Chiffre d'affaires par catégorie d'acte dentaire
+        // 1. Histogramme plat (Flat BarChart) : Chiffre d'affaires par catégorie d'acte
         DefaultCategoryDataset datasetBar = new DefaultCategoryDataset();
         for (Map.Entry<CategorieActe, BigDecimal> entry : d.revenusParCategorie().entrySet()) {
             datasetBar.addValue(entry.getValue(), "Revenus (MAD)", entry.getKey().getLibelle());
         }
         if (d.revenusParCategorie().isEmpty()) {
-            for ( Map.Entry<ModePaiement, BigDecimal> entry : d.parModePaiement().entrySet()) {
+            for (Map.Entry<ModePaiement, BigDecimal> entry : d.parModePaiement().entrySet()) {
                 datasetBar.addValue(entry.getValue(), "Encaissements (MAD)", entry.getKey().getLibelle());
             }
         }
 
         JFreeChart barChart = ChartFactory.createBarChart(
-                "Répartition du Chiffre d'Affaires par Spécialité (MAD)",
-                "Catégorie d'Acte",
+                "Chiffre d'Affaires par Spécialité Dentaire (MAD)",
+                null,
                 "Montant (MAD)",
                 datasetBar,
                 PlotOrientation.VERTICAL,
@@ -160,16 +157,31 @@ public class DashboardPanel extends JPanel {
                 false
         );
         barChart.setBackgroundPaint(Color.WHITE);
+        barChart.getTitle().setFont(new Font("Segoe UI", Font.BOLD, 15));
+        barChart.getTitle().setPaint(UITheme.TEXT_DARK);
+
         CategoryPlot barPlot = barChart.getCategoryPlot();
-        barPlot.setBackgroundPaint(new Color(248, 250, 252));
-        barPlot.setRangeGridlinePaint(Color.LIGHT_GRAY);
+        barPlot.setBackgroundPaint(Color.WHITE);
+        barPlot.setOutlineVisible(false);
+        barPlot.setRangeGridlinePaint(new Color(226, 232, 240));
+        barPlot.getDomainAxis().setTickLabelFont(new Font("Segoe UI", Font.PLAIN, 11));
+        barPlot.getRangeAxis().setTickLabelFont(new Font("Segoe UI", Font.PLAIN, 11));
+        barPlot.getRangeAxis().setLabelFont(new Font("Segoe UI", Font.BOLD, 12));
+
         BarRenderer renderer = (BarRenderer) barPlot.getRenderer();
+        renderer.setBarPainter(new StandardBarPainter()); // Style plat moderne sans reflet 3D daté
+        renderer.setShadowVisible(false);
         renderer.setSeriesPaint(0, UITheme.PRIMARY);
+        renderer.setMaximumBarWidth(0.14);
 
         ChartPanel barChartPanel = new ChartPanel(barChart);
-        barChartPanel.setBorder(BorderFactory.createLineBorder(UITheme.BORDER_COLOR));
+        barChartPanel.setBackground(Color.WHITE);
+        barChartPanel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(UITheme.BORDER_COLOR, 1, true),
+                BorderFactory.createEmptyBorder(10, 10, 10, 10)
+        ));
 
-        // 2. Graphique circulaire (PieChart) : Répartition des Rendez-vous par Statut & Encaissements
+        // 2. Graphique circulaire épuré (Flat PieChart) : Répartition des Rendez-vous par Statut
         DefaultPieDataset datasetPie = new DefaultPieDataset();
         for (Map.Entry<StatutRendezVous, Long> entry : d.rdvsParStatut().entrySet()) {
             datasetPie.setValue(entry.getKey().getLibelle() + " (" + entry.getValue() + ")", entry.getValue());
@@ -183,12 +195,28 @@ public class DashboardPanel extends JPanel {
                 false
         );
         pieChart.setBackgroundPaint(Color.WHITE);
+        pieChart.getTitle().setFont(new Font("Segoe UI", Font.BOLD, 15));
+        pieChart.getTitle().setPaint(UITheme.TEXT_DARK);
+        if (pieChart.getLegend() != null) {
+            pieChart.getLegend().setFrame(BlockBorder.NONE);
+            pieChart.getLegend().setItemFont(new Font("Segoe UI", Font.PLAIN, 12));
+        }
+
         PiePlot piePlot = (PiePlot) pieChart.getPlot();
-        piePlot.setBackgroundPaint(new Color(248, 250, 252));
+        piePlot.setBackgroundPaint(Color.WHITE);
         piePlot.setOutlineVisible(false);
+        piePlot.setShadowPaint(null);
+        piePlot.setLabelFont(new Font("Segoe UI", Font.BOLD, 11));
+        piePlot.setLabelBackgroundPaint(new Color(248, 250, 252));
+        piePlot.setLabelOutlinePaint(UITheme.BORDER_COLOR);
+        piePlot.setLabelShadowPaint(null);
 
         ChartPanel pieChartPanel = new ChartPanel(pieChart);
-        pieChartPanel.setBorder(BorderFactory.createLineBorder(UITheme.BORDER_COLOR));
+        pieChartPanel.setBackground(Color.WHITE);
+        pieChartPanel.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(UITheme.BORDER_COLOR, 1, true),
+                BorderFactory.createEmptyBorder(10, 10, 10, 10)
+        ));
 
         chartsContainer.add(barChartPanel);
         chartsContainer.add(pieChartPanel);
