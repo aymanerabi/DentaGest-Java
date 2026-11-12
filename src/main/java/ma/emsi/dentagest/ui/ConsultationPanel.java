@@ -20,9 +20,8 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * Écran dédié aux Chirurgiens-Dentistes pour la saisie des consultations cliniques,
- * l'ajout des actes dentaires réalisés (avec numérotation FDI) et l'exportation PDF
- * d'ordonnances médicales et de certificats médicaux via {@link SwingWorker}.
+ * Écran des consultations cliniques, actes dentaires (numérotation FDI) et export PDF
+ * d'ordonnances et certificats médicaux via {@link SwingWorker}.
  */
 public class ConsultationPanel extends JPanel {
 
@@ -36,9 +35,8 @@ public class ConsultationPanel extends JPanel {
     private final Consumer<String> statusLogger;
     private final Runnable onDataChangedCallback;
 
-    // Liste des consultations
     private final DefaultTableModel modelConsultations = new DefaultTableModel(
-            new String[]{"ID", "Date", "Patient", "Dentiste", "Motif", "Diagnostic", "Total Actes (MAD)"}, 0) {
+            new String[]{"ID", "Date", "Patient", "Praticien", "Motif", "Diagnostic", "Montant actes"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -46,9 +44,8 @@ public class ConsultationPanel extends JPanel {
     };
     private final JTable tableConsultations = new JTable(modelConsultations);
 
-    // Table des actes réalisés de la consultation courante
     private final DefaultTableModel modelActes = new DefaultTableModel(
-            new String[]{"Code Acte", "Libellé de l'Acte", "Dent (FDI)", "Qté", "Prix Unitaire", "Sous-Total (MAD)"}, 0) {
+            new String[]{"Code", "Acte dentaire", "Dent (FDI)", "Qté", "Prix unitaire", "Sous-total"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -56,7 +53,6 @@ public class ConsultationPanel extends JPanel {
     };
     private final JTable tableActes = new JTable(modelActes);
 
-    // Formulaire Consultation
     private final JComboBox<Patient> cbPatient = new JComboBox<>();
     private final JComboBox<Dentiste> cbDentiste = new JComboBox<>();
     private final JComboBox<RendezVous> cbRendezVous = new JComboBox<>();
@@ -64,14 +60,12 @@ public class ConsultationPanel extends JPanel {
     private final JTextArea txtDiagnostic = new JTextArea(2, 20);
     private final JTextArea txtObservations = new JTextArea(2, 20);
 
-    // Ajout d'acte dentaire
     private final JComboBox<Acte> cbCatalogueActe = new JComboBox<>();
     private final JSpinner spNumeroDent = new JSpinner(new SpinnerNumberModel(11, 0, 48, 1));
     private final JSpinner spQuantite = new JSpinner(new SpinnerNumberModel(1, 1, 10, 1));
     private final JTextField txtPrixApplique = new JTextField("200.00", 8);
 
-    // Exportation PDF (Ordonnance / Certificat)
-    private final JTextArea txtPrescriptionOrdonnance = new JTextArea(4, 24);
+    private final JTextArea txtPrescriptionOrdonnance = new JTextArea(5, 24);
     private final JSpinner spJoursRepos = new JSpinner(new SpinnerNumberModel(2, 1, 30, 1));
     private final JTextField txtMotifCertificat = new JTextField("Soins chirurgicaux bucco-dentaires nécessitant un repos médical.");
 
@@ -86,53 +80,55 @@ public class ConsultationPanel extends JPanel {
         this.statusLogger = statusLogger;
         this.onDataChangedCallback = onDataChangedCallback;
 
-        setLayout(new BorderLayout(12, 12));
+        setLayout(new BorderLayout(14, 14));
         setBackground(UITheme.BG_LIGHT);
-        setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+        setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
 
         initialiserInterface();
         rechargerDonnees();
     }
 
     private void initialiserInterface() {
-        // Partie gauche : Historique des consultations + Actes réalisés
-        JPanel leftPanel = new JPanel(new GridLayout(2, 1, 10, 10));
+        JPanel leftPanel = new JPanel(new GridLayout(2, 1, 14, 14));
         leftPanel.setOpaque(false);
 
         UITheme.styliserTable(tableConsultations);
         tableConsultations.getColumnModel().getColumn(0).setMaxWidth(45);
-        JPanel consultTableWrapper = new JPanel(new BorderLayout(4, 4));
-        consultTableWrapper.setBackground(Color.WHITE);
-        consultTableWrapper.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(UITheme.BORDER_COLOR),
-                " Historique des Consultations Cliniques "
-        ));
-        consultTableWrapper.add(new JScrollPane(tableConsultations), BorderLayout.CENTER);
+        JScrollPane scrollConsults = new JScrollPane(tableConsultations);
+        scrollConsults.setBorder(null);
+
+        JPanel consultCard = UITheme.creerCarteSection(
+                "Historique des consultations",
+                "Sélectionnez une visite pour afficher ses actes ou émettre un document PDF",
+                scrollConsults,
+                null
+        );
 
         UITheme.styliserTable(tableActes);
-        JPanel actesTableWrapper = new JPanel(new BorderLayout(4, 4));
-        actesTableWrapper.setBackground(Color.WHITE);
-        actesTableWrapper.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(UITheme.BORDER_COLOR),
-                " Actes Dentaires Réalisés durant la Consultation "
-        ));
-        actesTableWrapper.add(new JScrollPane(tableActes), BorderLayout.CENTER);
+        JScrollPane scrollActes = new JScrollPane(tableActes);
+        scrollActes.setBorder(null);
 
-        leftPanel.add(consultTableWrapper);
-        leftPanel.add(actesTableWrapper);
+        JPanel actesCard = UITheme.creerCarteSection(
+                "Actes dentaires réalisés",
+                "Prestations associées à la consultation sélectionnée",
+                scrollActes,
+                null
+        );
 
-        // Partie droite : Onglets (1. Saisie Clinique & Actes | 2. Ordonnance & Certificat PDF)
+        leftPanel.add(consultCard);
+        leftPanel.add(actesCard);
+
         JTabbedPane rightTabs = new JTabbedPane();
         rightTabs.setFont(UITheme.FONT_BOLD);
-        rightTabs.addTab("1. Saisie Consultation & Actes", construireOngletSaisieClinique());
-        rightTabs.addTab("2. Ordonnance & Certificat (Export PDF)", construireOngletDocumentsPdf());
+        rightTabs.addTab("Saisie clinique & Actes", construireOngletSaisieClinique());
+        rightTabs.addTab("Ordonnance & Certificat PDF", construireOngletDocumentsPdf());
 
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftPanel, rightTabs);
         split.setResizeWeight(0.56);
         split.setBorder(null);
+        split.setOpaque(false);
         add(split, BorderLayout.CENTER);
 
-        // Événements
         cbCatalogueActe.addActionListener(e -> {
             Acte acte = (Acte) cbCatalogueActe.getSelectedItem();
             if (acte != null && acte.getTarifBase() != null) {
@@ -152,12 +148,9 @@ public class ConsultationPanel extends JPanel {
     }
 
     private JPanel construireOngletSaisieClinique() {
-        JPanel panel = new JPanel(new BorderLayout(8, 8));
-        panel.setBackground(Color.WHITE);
-        panel.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
-
         JPanel form = new JPanel(new GridBagLayout());
         form.setBackground(Color.WHITE);
+        form.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(4, 4, 4, 4);
         gbc.fill = GridBagConstraints.HORIZONTAL;
@@ -166,109 +159,121 @@ public class ConsultationPanel extends JPanel {
         txtMotif.setBorder(UITheme.bordureChampNormal());
 
         int r = 0;
-        ajouterLigne(form, gbc, r++, UITheme.creerLabelObligatoire("Patient :"), cbPatient);
-        ajouterLigne(form, gbc, r++, UITheme.creerLabelObligatoire("Dentiste :"), cbDentiste);
-        ajouterLigne(form, gbc, r++, new JLabel("Rendez-vous associé :"), cbRendezVous);
-        ajouterLigne(form, gbc, r++, UITheme.creerLabelObligatoire("Motif de visite :"), txtMotif);
-        ajouterLigne(form, gbc, r++, UITheme.creerLabelObligatoire("Diagnostic clinique :"), new JScrollPane(txtDiagnostic));
-        ajouterLigne(form, gbc, r++, new JLabel("Observations / Plan :"), new JScrollPane(txtObservations));
+        ajouterLigne(form, gbc, r++, UITheme.creerLabelObligatoire("Patient"), cbPatient);
+        ajouterLigne(form, gbc, r++, UITheme.creerLabelObligatoire("Dentiste"), cbDentiste);
+        ajouterLigne(form, gbc, r++, UITheme.creerLabelChamp("Rendez-vous lié"), cbRendezVous);
+        ajouterLigne(form, gbc, r++, UITheme.creerLabelObligatoire("Motif"), txtMotif);
+        ajouterLigne(form, gbc, r++, UITheme.creerLabelObligatoire("Diagnostic"), new JScrollPane(txtDiagnostic));
+        ajouterLigne(form, gbc, r++, UITheme.creerLabelChamp("Observations"), new JScrollPane(txtObservations));
 
-        // Sous-panneau d'ajout d'actes dentaires
-        JPanel acteBox = new JPanel(new GridBagLayout());
-        acteBox.setBackground(new Color(245, 250, 252));
-        acteBox.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(UITheme.BORDER_COLOR),
-                " Ajouter un Acte Dentaire Réalisé "
-        ));
+        JPanel acteFields = new JPanel(new GridBagLayout());
+        acteFields.setBackground(Color.WHITE);
+        acteFields.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
         GridBagConstraints ga = new GridBagConstraints();
         ga.insets = new Insets(4, 4, 4, 4);
         ga.fill = GridBagConstraints.HORIZONTAL;
         ga.weightx = 1.0;
 
-        ajouterLigne(acteBox, ga, 0, new JLabel("Acte du Catalogue :"), cbCatalogueActe);
-        ajouterLigne(acteBox, ga, 1, new JLabel("N° Dent FDI (0=Global, 11-48) :"), spNumeroDent);
-        ajouterLigne(acteBox, ga, 2, new JLabel("Quantité :"), spQuantite);
-        ajouterLigne(acteBox, ga, 3, new JLabel("Prix appliqué (MAD) :"), txtPrixApplique);
+        ajouterLigne(acteFields, ga, 0, UITheme.creerLabelChamp("Acte du catalogue"), cbCatalogueActe);
+        ajouterLigne(acteFields, ga, 1, UITheme.creerLabelChamp("Dent FDI (0=Global)"), spNumeroDent);
+        ajouterLigne(acteFields, ga, 2, UITheme.creerLabelChamp("Quantité"), spQuantite);
+        ajouterLigne(acteFields, ga, 3, UITheme.creerLabelChamp("Tarif appliqué (MAD)"), txtPrixApplique);
 
-        JButton btnAjouterActe = UITheme.creerBouton("+ Ajouter l'Acte à la Consultation", UITheme.ACCENT);
+        JPanel acteFooter = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        JButton btnAjouterActe = UITheme.creerBoutonAvecIcone("Ajouter l'acte", VectorIcons.Type.PLUS, UITheme.TEXT_MUTED);
         btnAjouterActe.addActionListener(e -> ajouterActeDansListeCourante());
-        ga.gridx = 0;
-        ga.gridy = 4;
-        ga.gridwidth = 2;
-        acteBox.add(btnAjouterActe, ga);
+        acteFooter.add(btnAjouterActe);
+
+        JPanel acteCard = UITheme.creerCarteSection(
+                "Ajout d'un acte dentaire",
+                "Sélectionnez l'acte réalisé et le numéro de dent FDI (11 à 48)",
+                acteFields,
+                acteFooter
+        );
 
         gbc.gridx = 0;
         gbc.gridy = r;
         gbc.gridwidth = 2;
-        form.add(acteBox, gbc);
+        gbc.insets = new Insets(12, 0, 4, 0);
+        form.add(acteCard, gbc);
 
-        panel.add(new JScrollPane(form), BorderLayout.CENTER);
-
-        JPanel bottomBtns = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 6));
-        bottomBtns.setBackground(Color.WHITE);
-        JButton btnNouvelle = UITheme.creerBouton("Nouvelle Consultation", UITheme.PRIMARY);
-        JButton btnEnregistrer = UITheme.creerBouton("Enregistrer la Consultation", UITheme.SUCCESS);
+        JPanel bottomBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        JButton btnNouvelle = UITheme.creerBouton("Nouvelle saisie", UITheme.TEXT_MUTED);
+        JButton btnEnregistrer = UITheme.creerBoutonAvecIcone("Enregistrer la consultation", VectorIcons.Type.CHECK, UITheme.PRIMARY);
 
         btnNouvelle.addActionListener(e -> preparerNouvelleConsultation());
         btnEnregistrer.addActionListener(e -> enregistrerConsultation());
 
         bottomBtns.add(btnNouvelle);
         bottomBtns.add(btnEnregistrer);
-        panel.add(bottomBtns, BorderLayout.SOUTH);
 
-        return panel;
+        JScrollPane scrollForm = new JScrollPane(form);
+        scrollForm.setBorder(null);
+
+        return UITheme.creerCarteSection(
+                "Dossier de consultation clinique",
+                "Enregistrement du diagnostic et des soins réalisés",
+                scrollForm,
+                bottomBtns
+        );
     }
 
     private JPanel construireOngletDocumentsPdf() {
-        JPanel panel = new JPanel(new GridLayout(2, 1, 10, 10));
-        panel.setBackground(Color.WHITE);
+        JPanel panel = new JPanel(new GridLayout(2, 1, 14, 14));
+        panel.setBackground(UITheme.BG_LIGHT);
         panel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
-
-        // 1. Bloc Ordonnance Médicale
-        JPanel ordPanel = new JPanel(new BorderLayout(8, 8));
-        ordPanel.setBackground(Color.WHITE);
-        ordPanel.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(UITheme.PRIMARY),
-                " Prescription & Exportation d'Ordonnance Médicale (PDFBox) "
-        ));
 
         txtPrescriptionOrdonnance.setText(
                 "1. Amoxicilline 1g : 1 comprimé matin et soir pendant 6 jours.\n"
                         + "2. Paracétamol 1000 mg : 1 comprimé toutes les 6h en cas de douleur.\n"
                         + "3. Bain de bouche Chlorhexidine 0,12% : 2 fois/jour après les repas pendant 7 jours."
         );
-        ordPanel.add(new JScrollPane(txtPrescriptionOrdonnance), BorderLayout.CENTER);
+        txtPrescriptionOrdonnance.setFont(UITheme.FONT_REGULAR);
 
-        JButton btnExporterOrdonnance = UITheme.creerBouton("Générer l'Ordonnance en PDF", UITheme.PRIMARY);
+        JPanel ordBody = new JPanel(new BorderLayout());
+        ordBody.setBackground(Color.WHITE);
+        ordBody.setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
+        ordBody.add(new JScrollPane(txtPrescriptionOrdonnance), BorderLayout.CENTER);
+
+        JPanel ordFooter = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        JButton btnExporterOrdonnance = UITheme.creerBoutonAvecIcone(
+                "Exporter l'ordonnance en PDF", VectorIcons.Type.PDF, UITheme.PRIMARY);
         btnExporterOrdonnance.addActionListener(e -> exporterOrdonnancePdfAsynchrone());
-        ordPanel.add(btnExporterOrdonnance, BorderLayout.SOUTH);
+        ordFooter.add(btnExporterOrdonnance);
 
-        // 2. Bloc Certificat Médical
-        JPanel certPanel = new JPanel(new BorderLayout(8, 8));
-        certPanel.setBackground(Color.WHITE);
-        certPanel.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(UITheme.ACCENT),
-                " Émission & Exportation de Certificat Médical de Repos (PDFBox) "
-        ));
+        JPanel ordCard = UITheme.creerCarteSection(
+                "Ordonnance médicale",
+                "Rédigez les prescriptions médicamenteuses et générez le document PDF officiel",
+                ordBody,
+                ordFooter
+        );
 
         JPanel certFields = new JPanel(new GridBagLayout());
         certFields.setBackground(Color.WHITE);
+        certFields.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(6, 6, 6, 6);
         gbc.fill = GridBagConstraints.HORIZONTAL;
         gbc.weightx = 1.0;
 
-        ajouterLigne(certFields, gbc, 0, UITheme.creerLabelObligatoire("Jours de repos prescrits :"), spJoursRepos);
-        ajouterLigne(certFields, gbc, 1, UITheme.creerLabelObligatoire("Motif / Justification :"), txtMotifCertificat);
+        ajouterLigne(certFields, gbc, 0, UITheme.creerLabelObligatoire("Jours de repos"), spJoursRepos);
+        ajouterLigne(certFields, gbc, 1, UITheme.creerLabelObligatoire("Motif médical"), txtMotifCertificat);
 
-        certPanel.add(certFields, BorderLayout.CENTER);
-
-        JButton btnExporterCertificat = UITheme.creerBouton("Générer le Certificat Médical en PDF", UITheme.ACCENT);
+        JPanel certFooter = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        JButton btnExporterCertificat = UITheme.creerBoutonAvecIcone(
+                "Exporter le certificat en PDF", VectorIcons.Type.PDF, UITheme.PRIMARY);
         btnExporterCertificat.addActionListener(e -> exporterCertificatPdfAsynchrone());
-        certPanel.add(btnExporterCertificat, BorderLayout.SOUTH);
+        certFooter.add(btnExporterCertificat);
 
-        panel.add(ordPanel);
-        panel.add(certPanel);
+        JPanel certCard = UITheme.creerCarteSection(
+                "Certificat médical de repos",
+                "Génération d'un certificat d'arrêt de travail signé par le praticien",
+                certFields,
+                certFooter
+        );
+
+        panel.add(ordCard);
+        panel.add(certCard);
         return panel;
     }
 
@@ -447,7 +452,7 @@ public class ConsultationPanel extends JPanel {
             Consultation enregistree = consultationService.enregistrerConsultation(nouvelle);
             this.consultationSelectionnee = enregistree;
             JOptionPane.showMessageDialog(this,
-                    "Consultation enregistrée avec succès (Montant total des actes : "
+                    "Consultation enregistrée (Total des actes : "
                             + enregistree.calculerMontantTotal() + " MAD).",
                     "Consultation enregistrée", JOptionPane.INFORMATION_MESSAGE);
             rechargerDonnees();
@@ -457,9 +462,6 @@ public class ConsultationPanel extends JPanel {
         }
     }
 
-    /**
-     * Génère le fichier PDF de l'ordonnance dans un thread d'arrière-plan {@link SwingWorker}.
-     */
     private void exporterOrdonnancePdfAsynchrone() {
         Patient patient = consultationSelectionnee != null && consultationSelectionnee.getPatient() != null
                 ? consultationSelectionnee.getPatient() : (Patient) cbPatient.getSelectedItem();
@@ -484,7 +486,7 @@ public class ConsultationPanel extends JPanel {
         ord.setDentiste(dentiste);
 
         if (statusLogger != null) {
-            statusLogger.accept("Génération asynchrone de l'ordonnance PDF via SwingWorker...");
+            statusLogger.accept("Génération de l'ordonnance PDF en arrière-plan...");
         }
 
         SwingWorker<File, Void> worker = new SwingWorker<>() {
@@ -502,12 +504,12 @@ public class ConsultationPanel extends JPanel {
                         statusLogger.accept("Ordonnance PDF générée : " + f.getAbsolutePath());
                     }
                     JOptionPane.showMessageDialog(ConsultationPanel.this,
-                            "Ordonnance médicale exportée avec succès en PDF :\n" + f.getAbsolutePath(),
+                            "Ordonnance exportée en PDF :\n" + f.getAbsolutePath(),
                             "Exportation PDF réussie", JOptionPane.INFORMATION_MESSAGE);
                 } catch (Exception ex) {
                     Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
                     JOptionPane.showMessageDialog(ConsultationPanel.this,
-                            "Erreur lors de la génération de l'ordonnance PDF : " + cause.getMessage(),
+                            "Erreur lors de la génération PDF : " + cause.getMessage(),
                             "Erreur PDF", JOptionPane.ERROR_MESSAGE);
                 }
             }
@@ -515,9 +517,6 @@ public class ConsultationPanel extends JPanel {
         worker.execute();
     }
 
-    /**
-     * Génère le fichier PDF du certificat médical dans un thread d'arrière-plan {@link SwingWorker}.
-     */
     private void exporterCertificatPdfAsynchrone() {
         Patient patient = consultationSelectionnee != null && consultationSelectionnee.getPatient() != null
                 ? consultationSelectionnee.getPatient() : (Patient) cbPatient.getSelectedItem();
@@ -543,7 +542,7 @@ public class ConsultationPanel extends JPanel {
         cert.setDentiste(dentiste);
 
         if (statusLogger != null) {
-            statusLogger.accept("Génération asynchrone du certificat médical PDF via SwingWorker...");
+            statusLogger.accept("Génération du certificat médical PDF en arrière-plan...");
         }
 
         SwingWorker<File, Void> worker = new SwingWorker<>() {
@@ -561,12 +560,12 @@ public class ConsultationPanel extends JPanel {
                         statusLogger.accept("Certificat médical PDF généré : " + f.getAbsolutePath());
                     }
                     JOptionPane.showMessageDialog(ConsultationPanel.this,
-                            "Certificat médical exporté avec succès en PDF :\n" + f.getAbsolutePath(),
+                            "Certificat médical exporté en PDF :\n" + f.getAbsolutePath(),
                             "Exportation PDF réussie", JOptionPane.INFORMATION_MESSAGE);
                 } catch (Exception ex) {
                     Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
                     JOptionPane.showMessageDialog(ConsultationPanel.this,
-                            "Erreur lors de la génération du certificat PDF : " + cause.getMessage(),
+                            "Erreur lors de la génération PDF : " + cause.getMessage(),
                             "Erreur PDF", JOptionPane.ERROR_MESSAGE);
                 }
             }

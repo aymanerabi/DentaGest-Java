@@ -20,8 +20,7 @@ import java.util.function.Consumer;
 
 /**
  * Interface de Facturation et de Suivi Financier (Caisse).
- * Permet d'émettre des factures patients, d'enregistrer des encaissements au sein
- * d'une transaction JDBC atomique unique et d'exporter les factures en PDF via {@link SwingWorker}.
+ * Émission des factures, encaissement atomique JDBC et exportation PDF via {@link SwingWorker}.
  */
 public class CaissePanel extends JPanel {
 
@@ -38,7 +37,7 @@ public class CaissePanel extends JPanel {
     private final JLabel lblTotalReste = new JLabel("0.00 MAD");
 
     private final DefaultTableModel modelFactures = new DefaultTableModel(
-            new String[]{"ID", "N° Facture", "Date", "Patient", "Total (MAD)", "Payé (MAD)", "Reste à Payer", "Statut"}, 0) {
+            new String[]{"ID", "N° Facture", "Date", "Patient", "Montant total", "Payé", "Reste à payer", "Statut"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -47,7 +46,7 @@ public class CaissePanel extends JPanel {
     private final JTable tableFactures = new JTable(modelFactures);
 
     private final DefaultTableModel modelPaiements = new DefaultTableModel(
-            new String[]{"ID Paiement", "Facture #", "Date Encaissement", "Montant (MAD)", "Mode de Paiement", "Référence"}, 0) {
+            new String[]{"ID", "Facture", "Date encaissement", "Montant", "Mode de règlement", "Référence"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -55,7 +54,6 @@ public class CaissePanel extends JPanel {
     };
     private final JTable tablePaiements = new JTable(modelPaiements);
 
-    // Contrôles d'émission de facture et d'encaissement
     private final JComboBox<Consultation> cbConsultationsAFacturer = new JComboBox<>();
     private final JLabel lblFactureSelectionnee = new JLabel("Aucune facture sélectionnée");
     private final JTextField txtMontantPaiement = new JTextField("500.00");
@@ -69,55 +67,58 @@ public class CaissePanel extends JPanel {
         this.statusLogger = statusLogger;
         this.onDataChangedCallback = onDataChangedCallback;
 
-        setLayout(new BorderLayout(12, 12));
+        setLayout(new BorderLayout(14, 14));
         setBackground(UITheme.BG_LIGHT);
-        setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+        setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
 
         initialiserInterface();
         rechargerDonneesCaisse();
     }
 
     private void initialiserInterface() {
-        // 1. Cartes récapitulatives de la caisse en haut
         JPanel kpiRow = new JPanel(new GridLayout(1, 3, 14, 14));
         kpiRow.setOpaque(false);
-        kpiRow.add(UITheme.creerCarteKpi("Total Facturé Clientèle", lblTotalFacture, "Ensemble des factures émises", UITheme.PRIMARY));
-        kpiRow.add(UITheme.creerCarteKpi("Solde Caisse Encaissé", lblTotalEncaisse, "Espèces, Cartes, Chèques, Virements", UITheme.SUCCESS));
-        kpiRow.add(UITheme.creerCarteKpi("Reste à Recouvrer", lblTotalReste, "Soldes patients en attente", UITheme.WARNING));
+        kpiRow.add(UITheme.creerCarteKpi("Total facturé", lblTotalFacture, "Ensemble des factures émises", UITheme.PRIMARY));
+        kpiRow.add(UITheme.creerCarteKpi("Solde encaissé", lblTotalEncaisse, "Espèces, Cartes, Chèques, Virements", UITheme.SUCCESS));
+        kpiRow.add(UITheme.creerCarteKpi("Reste à recouvrer", lblTotalReste, "Soldes patients en attente", UITheme.WARNING));
         add(kpiRow, BorderLayout.NORTH);
 
-        // 2. Partie gauche : Table des Factures + Journal des Paiements
-        JPanel tablesPanel = new JPanel(new GridLayout(2, 1, 10, 10));
+        JPanel tablesPanel = new JPanel(new GridLayout(2, 1, 14, 14));
         tablesPanel.setOpaque(false);
 
         UITheme.styliserTable(tableFactures);
         tableFactures.getColumnModel().getColumn(0).setMaxWidth(45);
-        JPanel pFactures = new JPanel(new BorderLayout());
-        pFactures.setBackground(Color.WHITE);
-        pFactures.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(UITheme.BORDER_COLOR),
-                " Liste des Factures Patients "
-        ));
-        pFactures.add(new JScrollPane(tableFactures), BorderLayout.CENTER);
+        JScrollPane scrollFactures = new JScrollPane(tableFactures);
+        scrollFactures.setBorder(null);
+
+        JPanel cardFactures = UITheme.creerCarteSection(
+                "Factures patients",
+                "Sélectionnez une facture pour enregistrer un règlement ou l'exporter en PDF",
+                scrollFactures,
+                null
+        );
 
         UITheme.styliserTable(tablePaiements);
-        JPanel pPaiements = new JPanel(new BorderLayout());
-        pPaiements.setBackground(Color.WHITE);
-        pPaiements.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(UITheme.BORDER_COLOR),
-                " Journal de Caisse & Historique des Paiements "
-        ));
-        pPaiements.add(new JScrollPane(tablePaiements), BorderLayout.CENTER);
+        tablePaiements.getColumnModel().getColumn(0).setMaxWidth(45);
+        JScrollPane scrollPaiements = new JScrollPane(tablePaiements);
+        scrollPaiements.setBorder(null);
 
-        tablesPanel.add(pFactures);
-        tablesPanel.add(pPaiements);
+        JPanel cardPaiements = UITheme.creerCarteSection(
+                "Journal des encaissements",
+                "Historique chronologique des règlements enregistrés en caisse",
+                scrollPaiements,
+                null
+        );
 
-        // 3. Partie droite : Émission de Facture + Encaissement Transactionnel JDBC
+        tablesPanel.add(cardFactures);
+        tablesPanel.add(cardPaiements);
+
         JPanel actionsPanel = construirePanneauEncaissement();
 
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, tablesPanel, actionsPanel);
         split.setResizeWeight(0.65);
         split.setBorder(null);
+        split.setOpaque(false);
         add(split, BorderLayout.CENTER);
 
         tableFactures.getSelectionModel().addListSelectionListener(e -> {
@@ -132,87 +133,98 @@ public class CaissePanel extends JPanel {
     }
 
     private JPanel construirePanneauEncaissement() {
-        JPanel container = new JPanel(new GridLayout(2, 1, 12, 12));
+        JPanel container = new JPanel(new GridLayout(2, 1, 14, 14));
         container.setOpaque(false);
 
-        // Bloc A : Émettre une facture à partir d'une consultation
-        JPanel blocEmission = new JPanel(new GridBagLayout());
-        blocEmission.setBackground(Color.WHITE);
-        blocEmission.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(UITheme.PRIMARY),
-                " 1. Émission de Facture depuis une Consultation "
-        ));
+        // Carte 1 : Émission de facture
+        JPanel emissionBody = new JPanel(new GridBagLayout());
+        emissionBody.setBackground(Color.WHITE);
+        emissionBody.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
         GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(6, 8, 6, 8);
+        gbc.insets = new Insets(6, 4, 6, 4);
         gbc.fill = GridBagConstraints.HORIZONTAL;
         gbc.weightx = 1.0;
         gbc.gridx = 0;
 
         gbc.gridy = 0;
-        blocEmission.add(new JLabel("Sélectionner une consultation clinique :"), gbc);
+        emissionBody.add(UITheme.creerLabelChamp("Consultation clinique à facturer"), gbc);
         gbc.gridy = 1;
-        blocEmission.add(cbConsultationsAFacturer, gbc);
+        emissionBody.add(cbConsultationsAFacturer, gbc);
 
-        JButton btnGenererFacture = UITheme.creerBouton("Émettre la Facture", UITheme.PRIMARY);
-        btnGenererFacture.addActionListener(e -> emettreNouvelleFacture());
-        gbc.gridy = 2;
-        blocEmission.add(btnGenererFacture, gbc);
-
-        JButton btnExporterFacturePdf = UITheme.creerBouton("Exporter la Facture Sélectionnée en PDF", UITheme.ACCENT);
+        JPanel emissionFooter = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        JButton btnExporterFacturePdf = UITheme.creerBoutonAvecIcone("Facture PDF", VectorIcons.Type.PDF, UITheme.TEXT_MUTED);
+        JButton btnGenererFacture = UITheme.creerBoutonAvecIcone("Émettre la facture", VectorIcons.Type.PLUS, UITheme.PRIMARY);
         btnExporterFacturePdf.addActionListener(e -> exporterFacturePdfAsynchrone());
-        gbc.gridy = 3;
-        blocEmission.add(btnExporterFacturePdf, gbc);
+        btnGenererFacture.addActionListener(e -> emettreNouvelleFacture());
+        emissionFooter.add(btnExporterFacturePdf);
+        emissionFooter.add(btnGenererFacture);
 
-        // Bloc B : Enregistrer un paiement (Transaction JDBC atomique)
-        JPanel blocPaiement = new JPanel(new GridBagLayout());
-        blocPaiement.setBackground(Color.WHITE);
-        blocPaiement.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(UITheme.SUCCESS),
-                " 2. Encaissement & Règlement (Transaction JDBC Atomique) "
-        ));
+        JPanel cardEmission = UITheme.creerCarteSection(
+                "Émission de facture",
+                "Calcul automatique du total à partir des actes réalisés",
+                emissionBody,
+                emissionFooter
+        );
+
+        // Carte 2 : Encaissement transactionnel JDBC
+        JPanel paiementBody = new JPanel(new GridBagLayout());
+        paiementBody.setBackground(Color.WHITE);
+        paiementBody.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
 
         GridBagConstraints gp = new GridBagConstraints();
-        gp.insets = new Insets(5, 8, 5, 8);
+        gp.insets = new Insets(6, 4, 6, 4);
         gp.fill = GridBagConstraints.HORIZONTAL;
         gp.weightx = 1.0;
 
         lblFactureSelectionnee.setFont(UITheme.FONT_BOLD);
-        lblFactureSelectionnee.setForeground(UITheme.PRIMARY_DARK);
+        lblFactureSelectionnee.setForeground(UITheme.PRIMARY);
 
         gp.gridx = 0;
         gp.gridy = 0;
         gp.gridwidth = 2;
-        blocPaiement.add(lblFactureSelectionnee, gp);
+        paiementBody.add(lblFactureSelectionnee, gp);
 
         gp.gridwidth = 1;
         gp.gridy = 1;
-        blocPaiement.add(UITheme.creerLabelObligatoire("Montant à encaisser (MAD) :"), gp);
+        gp.weightx = 0.4;
+        paiementBody.add(UITheme.creerLabelObligatoire("Montant (MAD)"), gp);
         gp.gridx = 1;
+        gp.weightx = 0.6;
         txtMontantPaiement.setBorder(UITheme.bordureChampNormal());
-        blocPaiement.add(txtMontantPaiement, gp);
+        paiementBody.add(txtMontantPaiement, gp);
 
         gp.gridx = 0;
         gp.gridy = 2;
-        blocPaiement.add(UITheme.creerLabelObligatoire("Mode de paiement :"), gp);
+        gp.weightx = 0.4;
+        paiementBody.add(UITheme.creerLabelObligatoire("Mode de règlement"), gp);
         gp.gridx = 1;
-        blocPaiement.add(cbModePaiement, gp);
+        gp.weightx = 0.6;
+        paiementBody.add(cbModePaiement, gp);
 
         gp.gridx = 0;
         gp.gridy = 3;
-        blocPaiement.add(new JLabel("Référence (TPE / Chèque / Reçu) :"), gp);
+        gp.weightx = 0.4;
+        paiementBody.add(UITheme.creerLabelChamp("Référence pièce"), gp);
         gp.gridx = 1;
+        gp.weightx = 0.6;
         txtReferenceTransaction.setBorder(UITheme.bordureChampNormal());
-        blocPaiement.add(txtReferenceTransaction, gp);
+        paiementBody.add(txtReferenceTransaction, gp);
 
-        JButton btnValiderPaiement = UITheme.creerBouton("Valider l'Encaissement", UITheme.SUCCESS);
+        JPanel paiementFooter = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        JButton btnValiderPaiement = UITheme.creerBoutonAvecIcone(
+                "Enregistrer l'encaissement", VectorIcons.Type.CHECK, UITheme.PRIMARY);
         btnValiderPaiement.addActionListener(e -> enregistrerPaiementTransactionnel());
-        gp.gridx = 0;
-        gp.gridy = 4;
-        gp.gridwidth = 2;
-        blocPaiement.add(btnValiderPaiement, gp);
+        paiementFooter.add(btnValiderPaiement);
 
-        container.add(blocEmission);
-        container.add(blocPaiement);
+        JPanel cardPaiement = UITheme.creerCarteSection(
+                "Encaissement patient",
+                "Opération enregistrée dans une transaction JDBC atomique unique",
+                paiementBody,
+                paiementFooter
+        );
+
+        container.add(cardEmission);
+        container.add(cardPaiement);
         return container;
     }
 
@@ -286,8 +298,8 @@ public class CaissePanel extends JPanel {
 
     private void selectionnerFacture(Facture f) {
         this.factureSelectionnee = f;
-        lblFactureSelectionnee.setText("Facture : " + f.getNumeroFacture()
-                + " | Reste à payer : " + f.getResteAPayer() + " MAD");
+        lblFactureSelectionnee.setText("Facture " + f.getNumeroFacture()
+                + "  —  Reste à payer : " + f.getResteAPayer() + " MAD");
         txtMontantPaiement.setText(f.getResteAPayer().compareTo(BigDecimal.ZERO) > 0
                 ? f.getResteAPayer().toString() : "0.00");
     }
@@ -297,7 +309,7 @@ public class CaissePanel extends JPanel {
         try {
             Facture f = caisseService.genererFactureDepuisConsultation(c);
             JOptionPane.showMessageDialog(this,
-                    "Facture " + f.getNumeroFacture() + " émise avec succès (" + f.getMontantTotal() + " MAD).",
+                    "Facture " + f.getNumeroFacture() + " émise (" + f.getMontantTotal() + " MAD).",
                     "Facture créée", JOptionPane.INFORMATION_MESSAGE);
             rechargerDonneesCaisse();
             if (onDataChangedCallback != null) onDataChangedCallback.run();
@@ -333,7 +345,7 @@ public class CaissePanel extends JPanel {
                     txtReferenceTransaction.getText().trim()
             );
             JOptionPane.showMessageDialog(this,
-                    "Paiement de " + p.getMontant() + " MAD enregistré avec succès (Transaction validée).",
+                    "Paiement de " + p.getMontant() + " MAD enregistré.",
                     "Encaissement réussi", JOptionPane.INFORMATION_MESSAGE);
             rechargerDonneesCaisse();
             if (onDataChangedCallback != null) onDataChangedCallback.run();
@@ -369,7 +381,7 @@ public class CaissePanel extends JPanel {
                         statusLogger.accept("Facture PDF générée : " + out.getAbsolutePath());
                     }
                     JOptionPane.showMessageDialog(CaissePanel.this,
-                            "Facture exportée avec succès en PDF :\n" + out.getAbsolutePath(),
+                            "Facture exportée en PDF :\n" + out.getAbsolutePath(),
                             "Exportation PDF réussie", JOptionPane.INFORMATION_MESSAGE);
                 } catch (Exception ex) {
                     JOptionPane.showMessageDialog(CaissePanel.this,

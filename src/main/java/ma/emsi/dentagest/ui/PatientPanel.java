@@ -1,5 +1,6 @@
 package ma.emsi.dentagest.ui;
 
+import com.formdev.flatlaf.FlatClientProperties;
 import ma.emsi.dentagest.exception.ValidationException;
 import ma.emsi.dentagest.model.Patient;
 import ma.emsi.dentagest.service.PatientService;
@@ -16,9 +17,8 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
- * Écran de gestion des dossiers patients (CRUD complet, recherche dynamique,
- * filtrage via {@link Predicate} et tri via {@link Comparator}).
- * Indique clairement les champs obligatoires (*) et signale visuellement les erreurs de saisie.
+ * Écran de gestion des dossiers patients (CRUD, recherche, filtrage {@link Predicate}, tri {@link Comparator}).
+ * Présentation sobre par cartes sans bordures héritées.
  */
 public class PatientPanel extends JPanel {
 
@@ -29,7 +29,6 @@ public class PatientPanel extends JPanel {
     private List<Patient> cachePatients = new ArrayList<>();
     private Integer patientSelectionneId = null;
 
-    // Contrôles de recherche, filtrage et tri
     private final JTextField txtRecherche = new JTextField(16);
     private final JComboBox<String> cbFiltreAssurance = new JComboBox<>(
             new String[]{"Toutes", "CNOPS", "CNSS", "AXA Assurance", "RMA Watanya", "Sanlam", "Aucune"});
@@ -38,14 +37,13 @@ public class PatientPanel extends JPanel {
     private final JComboBox<String> cbTri = new JComboBox<>(new String[]{
             "Nom (A -> Z)",
             "Nom (Z -> A)",
-            "Numéro de Dossier",
+            "Numéro de dossier",
             "Âge (Croissant)",
             "Âge (Décroissant)"
     });
 
-    // Tableau des patients
     private final DefaultTableModel tableModel = new DefaultTableModel(
-            new String[]{"ID", "N° Dossier", "Nom Complet", "CIN", "Naissance (Âge)", "Sexe", "Téléphone", "Sang", "Assurance", "Allergies"}, 0) {
+            new String[]{"ID", "N° Dossier", "Patient", "CIN", "Naissance (Âge)", "Sexe", "Téléphone", "Sang", "Assurance", "Allergies"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -53,7 +51,6 @@ public class PatientPanel extends JPanel {
     };
     private final JTable tablePatients = new JTable(tableModel);
 
-    // Champs du formulaire Patient
     private final JTextField txtDossier = new JTextField();
     private final JTextField txtNom = new JTextField();
     private final JTextField txtPrenom = new JTextField();
@@ -73,58 +70,61 @@ public class PatientPanel extends JPanel {
     public PatientPanel(Consumer<String> statusLogger, Runnable onDataChangedCallback) {
         this.statusLogger = statusLogger;
         this.onDataChangedCallback = onDataChangedCallback;
-        setLayout(new BorderLayout(12, 12));
+        setLayout(new BorderLayout(14, 14));
         setBackground(UITheme.BG_LIGHT);
-        setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
+        setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
         initialiserInterface();
         chargerPatientsAsynchrone();
     }
 
     private void initialiserInterface() {
-        // 1. Barre de filtres et de tri en haut
-        JPanel filterBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 8));
+        // Barre de recherche et de filtrage sobre
+        JPanel filterBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 10));
         filterBar.setBackground(Color.WHITE);
-        filterBar.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(UITheme.BORDER_COLOR),
-                BorderFactory.createEmptyBorder(4, 8, 4, 8)
-        ));
+        filterBar.setBorder(BorderFactory.createLineBorder(UITheme.BORDER_COLOR, 1));
 
-        filterBar.add(new JLabel("Rechercher :"));
-        txtRecherche.setBorder(UITheme.bordureChampNormal());
+        txtRecherche.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Nom, CIN, dossier, téléphone...");
+        txtRecherche.putClientProperty(FlatClientProperties.TEXT_FIELD_LEADING_ICON,
+                VectorIcons.of(VectorIcons.Type.SEARCH, 14, UITheme.TEXT_MUTED));
+        txtRecherche.putClientProperty(FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, true);
         filterBar.add(txtRecherche);
 
-        filterBar.add(new JLabel("Assurance :"));
+        filterBar.add(UITheme.creerLabelChamp("Assurance"));
         filterBar.add(cbFiltreAssurance);
 
-        filterBar.add(new JLabel("Groupe Sanguin :"));
+        filterBar.add(UITheme.creerLabelChamp("Groupe sanguin"));
         filterBar.add(cbFiltreGroupeSanguin);
 
-        filterBar.add(new JLabel("Trier par :"));
+        filterBar.add(UITheme.creerLabelChamp("Tri"));
         filterBar.add(cbTri);
 
-        JButton btnFiltrer = UITheme.creerBouton("Appliquer", UITheme.PRIMARY);
         JButton btnReinitialiser = UITheme.creerBouton("Réinitialiser", UITheme.TEXT_MUTED);
-        filterBar.add(btnFiltrer);
         filterBar.add(btnReinitialiser);
 
         add(filterBar, BorderLayout.NORTH);
 
-        // 2. Tableau central des dossiers patients
+        // Carte de gauche : Tableau des patients
         UITheme.styliserTable(tablePatients);
         tablePatients.getColumnModel().getColumn(0).setMaxWidth(45);
         JScrollPane scrollTable = new JScrollPane(tablePatients);
-        scrollTable.setBorder(BorderFactory.createLineBorder(UITheme.BORDER_COLOR));
+        scrollTable.setBorder(null);
 
-        // 3. Formulaire latéral droit de saisie / édition
-        JPanel formPanel = construireFormulairePatient();
+        JPanel tableCard = UITheme.creerCarteSection(
+                "Répertoire des dossiers patients",
+                "Sélectionnez un patient pour consulter ou modifier son dossier médical",
+                scrollTable,
+                null
+        );
 
-        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, scrollTable, formPanel);
-        splitPane.setResizeWeight(0.64);
+        // Carte de droite : Formulaire patient
+        JPanel formCard = construireFormulairePatient();
+
+        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, tableCard, formCard);
+        splitPane.setResizeWeight(0.65);
         splitPane.setBorder(null);
+        splitPane.setOpaque(false);
         add(splitPane, BorderLayout.CENTER);
 
-        // Écouteurs d'événements
-        btnFiltrer.addActionListener(e -> appliquerFiltresEtTri());
         txtRecherche.addActionListener(e -> appliquerFiltresEtTri());
         cbFiltreAssurance.addActionListener(e -> appliquerFiltresEtTri());
         cbFiltreGroupeSanguin.addActionListener(e -> appliquerFiltresEtTri());
@@ -150,65 +150,57 @@ public class PatientPanel extends JPanel {
     }
 
     private JPanel construireFormulairePatient() {
-        JPanel container = new JPanel(new BorderLayout(8, 8));
-        container.setBackground(Color.WHITE);
-        container.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(UITheme.BORDER_COLOR),
-                BorderFactory.createEmptyBorder(12, 14, 12, 14)
-        ));
-
-        JLabel lblFormTitre = new JLabel("Fiche Dossier Patient (* Champs obligatoires)");
-        lblFormTitre.setFont(UITheme.FONT_SUBTITLE);
-        lblFormTitre.setForeground(UITheme.PRIMARY_DARK);
-        container.add(lblFormTitre, BorderLayout.NORTH);
-
         JPanel fields = new JPanel(new GridBagLayout());
         fields.setBackground(Color.WHITE);
+        fields.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(4, 4, 4, 4);
         gbc.fill = GridBagConstraints.HORIZONTAL;
         gbc.weightx = 1.0;
 
         txtDossier.setEditable(false);
-        txtDossier.setBackground(new Color(240, 244, 248));
-        txtDossier.setText("Auto-généré");
+        txtDossier.setBackground(UITheme.SUBTLE_BG);
+        txtDossier.setText("Attribution automatique");
 
         reinitialiserBorduresChamps();
 
         int row = 0;
-        ajouterChamp(fields, gbc, row++, new JLabel("N° Dossier :"), txtDossier);
-        ajouterChamp(fields, gbc, row++, UITheme.creerLabelObligatoire("Nom :"), txtNom);
-        ajouterChamp(fields, gbc, row++, UITheme.creerLabelObligatoire("Prénom :"), txtPrenom);
-        ajouterChamp(fields, gbc, row++, UITheme.creerLabelObligatoire("N° CIN (ex: BK512340) :"), txtCin);
-        ajouterChamp(fields, gbc, row++, UITheme.creerLabelObligatoire("Date Naissance (AAAA-MM-JJ) :"), txtDateNaissance);
-        ajouterChamp(fields, gbc, row++, UITheme.creerLabelObligatoire("Sexe :"), cbSexe);
-        ajouterChamp(fields, gbc, row++, UITheme.creerLabelObligatoire("Téléphone :"), txtTelephone);
-        ajouterChamp(fields, gbc, row++, new JLabel("Email :"), txtEmail);
-        ajouterChamp(fields, gbc, row++, new JLabel("Adresse :"), txtAdresse);
-        ajouterChamp(fields, gbc, row++, new JLabel("Groupe Sanguin :"), cbGroupeSanguin);
-        ajouterChamp(fields, gbc, row++, new JLabel("Organisme d'Assurance :"), cbAssurance);
-        ajouterChamp(fields, gbc, row++, new JLabel("Antécédents Médicaux :"), new JScrollPane(txtAntecedents));
-        ajouterChamp(fields, gbc, row, new JLabel("Allergies Connues :"), new JScrollPane(txtAllergies));
+        ajouterChamp(fields, gbc, row++, UITheme.creerLabelChamp("N° Dossier"), txtDossier);
+        ajouterChamp(fields, gbc, row++, UITheme.creerLabelObligatoire("Nom"), txtNom);
+        ajouterChamp(fields, gbc, row++, UITheme.creerLabelObligatoire("Prénom"), txtPrenom);
+        ajouterChamp(fields, gbc, row++, UITheme.creerLabelObligatoire("CIN"), txtCin);
+        ajouterChamp(fields, gbc, row++, UITheme.creerLabelObligatoire("Naissance (AAAA-MM-JJ)"), txtDateNaissance);
+        ajouterChamp(fields, gbc, row++, UITheme.creerLabelObligatoire("Sexe"), cbSexe);
+        ajouterChamp(fields, gbc, row++, UITheme.creerLabelObligatoire("Téléphone"), txtTelephone);
+        ajouterChamp(fields, gbc, row++, UITheme.creerLabelChamp("Email"), txtEmail);
+        ajouterChamp(fields, gbc, row++, UITheme.creerLabelChamp("Adresse"), txtAdresse);
+        ajouterChamp(fields, gbc, row++, UITheme.creerLabelChamp("Groupe sanguin"), cbGroupeSanguin);
+        ajouterChamp(fields, gbc, row++, UITheme.creerLabelChamp("Assurance"), cbAssurance);
+        ajouterChamp(fields, gbc, row++, UITheme.creerLabelChamp("Antécédents"), new JScrollPane(txtAntecedents));
+        ajouterChamp(fields, gbc, row, UITheme.creerLabelChamp("Allergies"), new JScrollPane(txtAllergies));
 
-        container.add(new JScrollPane(fields), BorderLayout.CENTER);
-
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 6));
-        actions.setBackground(Color.WHITE);
-
-        JButton btnNouveau = UITheme.creerBouton("Nouveau", UITheme.ACCENT);
-        JButton btnEnregistrer = UITheme.creerBouton("Enregistrer", UITheme.SUCCESS);
-        JButton btnSupprimer = UITheme.creerBouton("Supprimer", UITheme.DANGER);
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        JButton btnNouveau = UITheme.creerBouton("Nouveau", UITheme.TEXT_MUTED);
+        JButton btnSupprimer = UITheme.creerBoutonAvecIcone("Supprimer", VectorIcons.Type.TRASH, UITheme.DANGER);
+        JButton btnEnregistrer = UITheme.creerBoutonAvecIcone("Enregistrer", VectorIcons.Type.CHECK, UITheme.PRIMARY);
 
         btnNouveau.addActionListener(e -> viderFormulaire());
         btnEnregistrer.addActionListener(e -> sauvegarderPatient());
         btnSupprimer.addActionListener(e -> supprimerPatientSelectionne());
 
         actions.add(btnNouveau);
-        actions.add(btnEnregistrer);
         actions.add(btnSupprimer);
-        container.add(actions, BorderLayout.SOUTH);
+        actions.add(btnEnregistrer);
 
-        return container;
+        JScrollPane scrollFields = new JScrollPane(fields);
+        scrollFields.setBorder(null);
+
+        return UITheme.creerCarteSection(
+                "Fiche administrative et médicale",
+                "Les champs marqués d'un astérisque (*) sont obligatoires",
+                scrollFields,
+                actions
+        );
     }
 
     private void ajouterChamp(JPanel panel, GridBagConstraints gbc, int row, JComponent label, JComponent field) {
@@ -300,7 +292,7 @@ public class PatientPanel extends JPanel {
             erreurVisuelle = true;
         }
 
-        LocalDate dateNaissance = null;
+        LocalDate dateNaissance;
         try {
             dateNaissance = LocalDate.parse(txtDateNaissance.getText().trim());
         } catch (DateTimeParseException ex) {
@@ -320,7 +312,7 @@ public class PatientPanel extends JPanel {
 
         Patient p = new Patient(
                 patientSelectionneId,
-                "Auto-généré".equals(txtDossier.getText()) ? null : txtDossier.getText().trim(),
+                txtDossier.getText().startsWith("Attribution") ? null : txtDossier.getText().trim(),
                 txtNom.getText().trim().toUpperCase(),
                 txtPrenom.getText().trim(),
                 txtCin.getText().trim().toUpperCase(),
@@ -340,7 +332,7 @@ public class PatientPanel extends JPanel {
             if (patientSelectionneId == null) {
                 patientService.enregistrerPatient(p);
                 JOptionPane.showMessageDialog(this,
-                        "Le dossier patient " + p.getNumeroDossier() + " a été créé avec succès.",
+                        "Le dossier patient " + p.getNumeroDossier() + " a été créé.",
                         "Enregistrement réussi", JOptionPane.INFORMATION_MESSAGE);
             } else {
                 patientService.modifierPatient(p);
@@ -358,12 +350,12 @@ public class PatientPanel extends JPanel {
 
     private void supprimerPatientSelectionne() {
         if (patientSelectionneId == null) {
-            JOptionPane.showMessageDialog(this, "Veuillez d'abord sélectionner un patient dans le tableau.",
+            JOptionPane.showMessageDialog(this, "Veuillez sélectionner un patient dans le tableau.",
                     "Aucune sélection", JOptionPane.WARNING_MESSAGE);
             return;
         }
         int confirm = JOptionPane.showConfirmDialog(this,
-                "Êtes-vous sûr de vouloir supprimer ce dossier patient ?",
+                "Voulez-vous supprimer définitivement ce dossier patient ?",
                 "Confirmation de suppression", JOptionPane.YES_NO_OPTION);
         if (confirm == JOptionPane.YES_OPTION) {
             patientService.supprimerPatient(patientSelectionneId);
@@ -394,7 +386,7 @@ public class PatientPanel extends JPanel {
     private void viderFormulaire() {
         patientSelectionneId = null;
         tablePatients.clearSelection();
-        txtDossier.setText("Auto-généré");
+        txtDossier.setText("Attribution automatique");
         txtNom.setText("");
         txtPrenom.setText("");
         txtCin.setText("");

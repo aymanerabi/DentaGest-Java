@@ -22,8 +22,6 @@ import java.util.function.Consumer;
 /**
  * Interface de planification et de suivi des rendez-vous séparée par l'agenda de chaque dentiste
  * ({@code Map<LocalDate, List<RendezVous>>}).
- * Intègre une vue dédiée aux rendez-vous du jour et un écouteur d'événements notifiant
- * le personnel des rendez-vous imminents.
  */
 public class AgendaPanel extends JPanel {
 
@@ -37,13 +35,13 @@ public class AgendaPanel extends JPanel {
     private final Runnable onDataChangedCallback;
 
     private final JComboBox<Dentiste> cbDentisteAgenda = new JComboBox<>();
-    private final JCheckBox chkUniquementAujourdhui = new JCheckBox("Afficher uniquement les rendez-vous du jour (" + LocalDate.now() + ")", true);
+    private final JCheckBox chkUniquementAujourdhui = new JCheckBox("Rendez-vous du jour uniquement (" + LocalDate.now() + ")", true);
     private final JComboBox<String> cbFiltreStatut = new JComboBox<>(
             new String[]{"Tous les statuts", "PLANIFIE", "CONFIRME", "EN_COURS", "TERMINE", "ANNULE"});
-    private final JLabel lblAlerteRdv = new JLabel("Initialisation des alertes d'agenda...");
+    private final JLabel lblAlerteRdv = new JLabel("Vérification de l'agenda du jour...");
 
     private final DefaultTableModel tableModel = new DefaultTableModel(
-            new String[]{"ID", "Date", "Créneau Horaire", "Durée", "Patient (Dossier)", "Dentiste", "Motif", "Statut"}, 0) {
+            new String[]{"ID", "Date", "Créneau", "Durée", "Patient", "Praticien", "Motif", "Statut"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -51,7 +49,6 @@ public class AgendaPanel extends JPanel {
     };
     private final JTable tableRdv = new JTable(tableModel);
 
-    // Formulaire de prise de RDV
     private Integer rdvSelectionneId = null;
     private final JComboBox<Patient> cbPatientForm = new JComboBox<>();
     private final JComboBox<Dentiste> cbDentisteForm = new JComboBox<>();
@@ -71,9 +68,9 @@ public class AgendaPanel extends JPanel {
         this.statusLogger = statusLogger;
         this.onDataChangedCallback = onDataChangedCallback;
 
-        setLayout(new BorderLayout(12, 12));
+        setLayout(new BorderLayout(14, 14));
         setBackground(UITheme.BG_LIGHT);
-        setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
+        setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
 
         initialiserComposants();
         rechargerReferentielsEtAgenda();
@@ -81,63 +78,67 @@ public class AgendaPanel extends JPanel {
     }
 
     private void initialiserComposants() {
-        // 1. Bandeau supérieur : Sélection de l'agenda du dentiste + Bannière de notification d'alerte
-        JPanel northContainer = new JPanel(new BorderLayout(8, 8));
+        JPanel northContainer = new JPanel(new BorderLayout(0, 10));
         northContainer.setOpaque(false);
 
-        JPanel alertBanner = new JPanel(new BorderLayout(10, 6));
-        alertBanner.setBackground(new Color(255, 248, 225));
+        // Bannière sobre d'information sur les prochains rendez-vous
+        JPanel alertBanner = new JPanel(new BorderLayout(12, 0));
+        alertBanner.setBackground(new Color(239, 246, 255));
         alertBanner.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 5, 0, 0, UITheme.WARNING),
-                BorderFactory.createCompoundBorder(
-                        BorderFactory.createLineBorder(new Color(245, 220, 160)),
-                        BorderFactory.createEmptyBorder(8, 12, 8, 12)
-                )
+                BorderFactory.createLineBorder(new Color(191, 219, 254), 1),
+                BorderFactory.createEmptyBorder(9, 14, 9, 14)
         ));
+        lblAlerteRdv.setIcon(VectorIcons.of(VectorIcons.Type.BELL, 15, UITheme.PRIMARY));
+        lblAlerteRdv.setIconTextGap(10);
         lblAlerteRdv.setFont(UITheme.FONT_BOLD);
-        lblAlerteRdv.setForeground(new Color(135, 80, 0));
+        lblAlerteRdv.setForeground(UITheme.PRIMARY);
 
-        JButton btnVerifierAlertes = UITheme.creerBouton("Vérifier RDV Proches", UITheme.WARNING);
+        JButton btnVerifierAlertes = UITheme.creerBouton("Planning du jour", UITheme.TEXT_MUTED);
         btnVerifierAlertes.addActionListener(e -> afficherPopupRendezVousImminents());
         alertBanner.add(lblAlerteRdv, BorderLayout.CENTER);
         alertBanner.add(btnVerifierAlertes, BorderLayout.EAST);
 
-        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 8));
+        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 10));
         toolbar.setBackground(Color.WHITE);
-        toolbar.setBorder(BorderFactory.createLineBorder(UITheme.BORDER_COLOR));
+        toolbar.setBorder(BorderFactory.createLineBorder(UITheme.BORDER_COLOR, 1));
 
-        toolbar.add(new JLabel("Agenda du Praticien :"));
+        toolbar.add(UITheme.creerLabelChamp("Praticien"));
         toolbar.add(cbDentisteAgenda);
 
         chkUniquementAujourdhui.setOpaque(false);
-        chkUniquementAujourdhui.setFont(UITheme.FONT_BOLD);
+        chkUniquementAujourdhui.setFont(UITheme.FONT_REGULAR);
         toolbar.add(chkUniquementAujourdhui);
 
-        toolbar.add(new JLabel("Statut :"));
+        toolbar.add(UITheme.creerLabelChamp("Statut"));
         toolbar.add(cbFiltreStatut);
 
-        JButton btnActualiser = UITheme.creerBouton("Actualiser l'Agenda", UITheme.PRIMARY);
+        JButton btnActualiser = UITheme.creerBoutonAvecIcone("Actualiser", VectorIcons.Type.REFRESH, UITheme.TEXT_MUTED);
         toolbar.add(btnActualiser);
 
         northContainer.add(alertBanner, BorderLayout.NORTH);
         northContainer.add(toolbar, BorderLayout.SOUTH);
         add(northContainer, BorderLayout.NORTH);
 
-        // 2. Table de l'agenda
         UITheme.styliserTable(tableRdv);
         tableRdv.getColumnModel().getColumn(0).setMaxWidth(45);
         JScrollPane scrollTable = new JScrollPane(tableRdv);
-        scrollTable.setBorder(BorderFactory.createLineBorder(UITheme.BORDER_COLOR));
+        scrollTable.setBorder(null);
 
-        // 3. Formulaire de planification
+        JPanel tableCard = UITheme.creerCarteSection(
+                "Créneaux planifiés",
+                "Agenda structuré par date et par praticien sans chevauchement horaire",
+                scrollTable,
+                null
+        );
+
         JPanel formPanel = construireFormulaireRdv();
 
-        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, scrollTable, formPanel);
+        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, tableCard, formPanel);
         split.setResizeWeight(0.65);
         split.setBorder(null);
+        split.setOpaque(false);
         add(split, BorderLayout.CENTER);
 
-        // Écouteurs d'événements pour mise à jour immédiate de l'agenda
         cbDentisteAgenda.addActionListener(e -> rafraichirTableAgenda());
         chkUniquementAujourdhui.addActionListener(e -> rafraichirTableAgenda());
         cbFiltreStatut.addActionListener(e -> rafraichirTableAgenda());
@@ -155,20 +156,9 @@ public class AgendaPanel extends JPanel {
     }
 
     private JPanel construireFormulaireRdv() {
-        JPanel panel = new JPanel(new BorderLayout(8, 8));
-        panel.setBackground(Color.WHITE);
-        panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(UITheme.BORDER_COLOR),
-                BorderFactory.createEmptyBorder(12, 14, 12, 14)
-        ));
-
-        JLabel lblTitre = new JLabel("Planifier / Modifier un Rendez-vous");
-        lblTitre.setFont(UITheme.FONT_SUBTITLE);
-        lblTitre.setForeground(UITheme.PRIMARY_DARK);
-        panel.add(lblTitre, BorderLayout.NORTH);
-
         JPanel fields = new JPanel(new GridBagLayout());
         fields.setBackground(Color.WHITE);
+        fields.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.insets = new Insets(5, 5, 5, 5);
         gbc.fill = GridBagConstraints.HORIZONTAL;
@@ -179,34 +169,37 @@ public class AgendaPanel extends JPanel {
         txtMotif.setBorder(UITheme.bordureChampNormal());
 
         int r = 0;
-        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Patient :"), cbPatientForm);
-        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Dentiste :"), cbDentisteForm);
-        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Date (AAAA-MM-JJ) :"), txtDateRdv);
-        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Heure Début (HH:MM) :"), txtHeureRdv);
-        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Durée (minutes) :"), spDuree);
-        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Motif clinique :"), txtMotif);
-        ajouterLigne(fields, gbc, r++, new JLabel("Statut :"), cbStatutForm);
-        ajouterLigne(fields, gbc, r, new JLabel("Notes :"), new JScrollPane(txtNotes));
+        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Patient"), cbPatientForm);
+        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Dentiste"), cbDentisteForm);
+        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Date (AAAA-MM-JJ)"), txtDateRdv);
+        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Heure (HH:MM)"), txtHeureRdv);
+        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Durée (minutes)"), spDuree);
+        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Motif"), txtMotif);
+        ajouterLigne(fields, gbc, r++, UITheme.creerLabelChamp("Statut"), cbStatutForm);
+        ajouterLigne(fields, gbc, r, UITheme.creerLabelChamp("Notes"), new JScrollPane(txtNotes));
 
-        panel.add(new JScrollPane(fields), BorderLayout.CENTER);
-
-        JPanel btns = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 6));
-        btns.setBackground(Color.WHITE);
-
-        JButton btnNouveau = UITheme.creerBouton("Nouveau", UITheme.ACCENT);
-        JButton btnPlanifier = UITheme.creerBouton("Enregistrer RDV", UITheme.SUCCESS);
+        JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        JButton btnNouveau = UITheme.creerBouton("Nouveau", UITheme.TEXT_MUTED);
         JButton btnAnnulerRdv = UITheme.creerBouton("Annuler RDV", UITheme.DANGER);
+        JButton btnPlanifier = UITheme.creerBoutonAvecIcone("Enregistrer", VectorIcons.Type.CHECK, UITheme.PRIMARY);
 
         btnNouveau.addActionListener(e -> reinitialiserFormulaire());
         btnPlanifier.addActionListener(e -> enregistrerRendezVous());
         btnAnnulerRdv.addActionListener(e -> annulerRendezVousSelectionne());
 
         btns.add(btnNouveau);
-        btns.add(btnPlanifier);
         btns.add(btnAnnulerRdv);
-        panel.add(btns, BorderLayout.SOUTH);
+        btns.add(btnPlanifier);
 
-        return panel;
+        JScrollPane scrollFields = new JScrollPane(fields);
+        scrollFields.setBorder(null);
+
+        return UITheme.creerCarteSection(
+                "Planification d'un rendez-vous",
+                "Vérification automatique de disponibilité du praticien",
+                scrollFields,
+                btns
+        );
     }
 
     private void ajouterLigne(JPanel p, GridBagConstraints gbc, int row, JComponent lbl, JComponent comp) {
@@ -263,10 +256,6 @@ public class AgendaPanel extends JPanel {
         worker.execute();
     }
 
-    /**
-     * Utilise la structure exigée {@code Map<LocalDate, List<RendezVous>>} pour afficher
-     * l'agenda du dentiste sélectionné.
-     */
     private void rafraichirTableAgenda() {
         Dentiste dentiste = (Dentiste) cbDentisteAgenda.getSelectedItem();
         if (dentiste == null) return;
@@ -302,7 +291,7 @@ public class AgendaPanel extends JPanel {
                     tableModel.setRowCount(0);
                     for (RendezVous r : rdvsAffiches) {
                         LocalDate date = r.getDateHeureDebut().toLocalDate();
-                        String creneau = r.getDateHeureDebut().toLocalTime() + " -> " + r.getDateHeureFin().toLocalTime();
+                        String creneau = r.getDateHeureDebut().toLocalTime() + " - " + r.getDateHeureFin().toLocalTime();
                         String patientStr = r.getPatient() != null ? r.getPatient().toString() : "Patient #" + r.getPatientId();
                         String dentisteStr = r.getDentiste() != null ? "Dr. " + r.getDentiste().getNomComplet() : "Dentiste #" + r.getDentisteId();
 
@@ -361,12 +350,12 @@ public class AgendaPanel extends JPanel {
             if (rdvSelectionneId == null) {
                 agendaService.planifierRendezVous(rdv);
                 JOptionPane.showMessageDialog(this,
-                        "Rendez-vous planifié avec succès pour le " + rdv.getDateHeureDebut().format(FORMAT_DATE_HEURE),
+                        "Rendez-vous planifié pour le " + rdv.getDateHeureDebut().format(FORMAT_DATE_HEURE),
                         "Rendez-vous enregistré", JOptionPane.INFORMATION_MESSAGE);
             } else {
                 agendaService.modifierRendezVous(rdv);
                 JOptionPane.showMessageDialog(this,
-                        "Le rendez-vous a été mis à jour avec succès.",
+                        "Le rendez-vous a été mis à jour.",
                         "Modification enregistrée", JOptionPane.INFORMATION_MESSAGE);
             }
             reinitialiserFormulaire();
@@ -423,10 +412,6 @@ public class AgendaPanel extends JPanel {
         txtNotes.setText("");
     }
 
-    /**
-     * Écouteur périodique (Timer Swing) qui surveille l'agenda du jour et notifie
-     * le personnel des rendez-vous programmés aujourd'hui.
-     */
     private void demarrerEcouteurNotificationsRdv() {
         Timer timerNotifications = new Timer(60_000, e -> mettreAJourBanniereNotifications());
         timerNotifications.setInitialDelay(1000);
@@ -441,12 +426,12 @@ public class AgendaPanel extends JPanel {
                 .toList();
 
         if (rdvsJour.isEmpty()) {
-            lblAlerteRdv.setText("Aucun rendez-vous en attente aujourd'hui pour le praticien sélectionné.");
+            lblAlerteRdv.setText("Aucun rendez-vous en attente aujourd'hui pour ce praticien.");
         } else {
             RendezVous prochain = rdvsJour.get(0);
             String nomPat = prochain.getPatient() != null ? prochain.getPatient().getNomComplet() : "Patient";
             lblAlerteRdv.setText(String.format(
-                    "NOTIFICATION AGENDA : %d rendez-vous prévu(s) aujourd'hui | Prochain : %s à %s (%s)",
+                    "%d rendez-vous prévu(s) aujourd'hui  —  Prochain : %s à %s (%s)",
                     rdvsJour.size(),
                     nomPat,
                     prochain.getDateHeureDebut().toLocalTime(),
@@ -462,13 +447,13 @@ public class AgendaPanel extends JPanel {
             if (r.getStatut() == StatutRendezVous.ANNULE) continue;
             sb.append("• ")
                     .append(r.getDateHeureDebut().toLocalTime())
-                    .append(" - ")
+                    .append(" — ")
                     .append(r.getPatient() != null ? r.getPatient().getNomComplet() : "Patient")
                     .append(" avec ")
                     .append(r.getDentiste() != null ? r.getDentiste().toString() : "Dentiste")
                     .append(" [").append(r.getStatut().getLibelle()).append("]\n");
         }
         JOptionPane.showMessageDialog(this, sb.toString(),
-                "Notifications des Rendez-vous du Jour", JOptionPane.INFORMATION_MESSAGE);
+                "Planning du jour", JOptionPane.INFORMATION_MESSAGE);
     }
 }
