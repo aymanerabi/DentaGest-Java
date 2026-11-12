@@ -182,17 +182,13 @@ CREATE TABLE document_medical (
 -- =============================================================================
 
 -- 1. Utilisateurs (Mots de passe hachés via SHA2-256 :
---    admin / admin123
---    dr.alami / dent123
---    dr.bennani / dent123
---    sec.salma / sec123
---    dr.ayoub / dent123 )
+--    adam / admin123
+--    ayoub / dent123
+--    ibtissam / sec123 )
 INSERT INTO utilisateur (nom, prenom, cin, telephone, email, adresse, username, password_hash, role, specialite, numero_ordre, poste, prime, niveau_acces, actif) VALUES
-('EL FASSI', 'Karim', 'AB102030', '0661102030', 'k.elfassi@dentagest.ma', 'Bd Zerktouni, Casablanca', 'admin', SHA2('admin123', 256), 'ADMINISTRATEUR', NULL, NULL, NULL, 0.00, 3, TRUE),
-('ALAMI', 'Youssef', 'BE445566', '0661445566', 'y.alami@dentagest.ma', 'Quartier Maarif, Casablanca', 'dr.alami', SHA2('dent123', 256), 'DENTISTE', 'Chirurgie Dentaire & Implantologie', 'ONMD-1042', NULL, 0.00, 2, TRUE),
-('BENNANI', 'Nadia', 'BK778899', '0662778899', 'n.bennani@dentagest.ma', ' Quartier Gauthier, Casablanca', 'dr.bennani', SHA2('dent123', 256), 'DENTISTE', 'Orthodontie & Esthétique', 'ONMD-2089', NULL, 0.00, 2, TRUE),
-('TAZI', 'Salma', 'BH334455', '0663334455', 's.tazi@dentagest.ma', '2 Mars, Casablanca', 'sec.salma', SHA2('sec123', 256), 'SECRETAIRE', NULL, NULL, 'Secrétaire Médicale Principale', 1200.00, 1, TRUE),
-('AYOUB', 'Docteur', 'BK909011', '0661909011', 'dr.ayoub@dentagest.ma', 'Bd d''Anfa, Casablanca', 'dr.ayoub', SHA2('dent123', 256), 'DENTISTE', 'Parodontologie & Esthétique Dentaire', 'ONMD-3055', NULL, 0.00, 2, TRUE);
+('ADAM', '', 'AB102030', '0661102030', 'adam@dentagest.ma', 'Bd Zerktouni, Casablanca', 'adam', SHA2('admin123', 256), 'ADMINISTRATEUR', NULL, NULL, NULL, 0.00, 3, TRUE),
+('AYOUB', '', 'BE445566', '0661445566', 'ayoub@dentagest.ma', 'Quartier Maarif, Casablanca', 'ayoub', SHA2('dent123', 256), 'DENTISTE', 'Chirurgie Dentaire & Implantologie', 'ONMD-1042', NULL, 0.00, 2, TRUE),
+('IBTISSAM', '', 'BH334455', '0663334455', 'ibtissam@dentagest.ma', '2 Mars, Casablanca', 'ibtissam', SHA2('sec123', 256), 'SECRETAIRE', NULL, NULL, 'Secrétaire Médicale Principale', 1200.00, 1, TRUE);
 
 -- 2. Patients
 INSERT INTO patient (numero_dossier, nom, prenom, cin, date_naissance, sexe, telephone, email, adresse, groupe_sanguin, assurance, antecedents_medicaux, allergies, date_inscription) VALUES
@@ -221,20 +217,20 @@ INSERT INTO acte (code, libelle, categorie, tarif_base, description) VALUES
 -- 4. Rendez-vous (Historiques et du jour)
 INSERT INTO rendez_vous (patient_id, dentiste_id, date_heure_debut, duree_minutes, motif, statut, notes) VALUES
 (1, 2, '2026-10-15 09:30:00', 45, 'Douleur aiguë molaire inférieure droite (46)', 'TERMINE', 'Urgence endodontique traitée'),
-(2, 3, '2026-10-20 11:00:00', 30, 'Détartrage et contrôle esthétique', 'TERMINE', 'RAS, patiente coopérante'),
+(2, 2, '2026-10-20 11:00:00', 30, 'Détartrage et contrôle esthétique', 'TERMINE', 'RAS, patiente coopérante'),
 (3, 2, '2026-11-05 14:30:00', 60, 'Pose couronne Zircone sur dent 26', 'TERMINE', 'Scellement définitif réalisé'),
-(4, 3, '2026-11-10 10:00:00', 45, 'Soin carie prémolaire et bilan orthodontique', 'TERMINE', 'Suivi programmé'),
+(4, 2, '2026-11-10 10:00:00', 45, 'Soin carie prémolaire et bilan orthodontique', 'TERMINE', 'Suivi programmé'),
 (5, 2, CONCAT(CURRENT_DATE, ' 09:00:00'), 30, 'Contrôle post-extraction et détartrage', 'CONFIRME', 'Patient ponctuel'),
 (6, 2, CONCAT(CURRENT_DATE, ' 10:30:00'), 45, 'Sensibilité gingivale et soin composite', 'PLANIFIE', 'Précaution grossesse 2e trimestre'),
-(1, 3, CONCAT(CURRENT_DATE, ' 11:30:00'), 45, 'Bilan esthétique et panoramique', 'CONFIRME', 'Attention allergie pénicilline'),
+(1, 2, CONCAT(DATE_ADD(CURRENT_DATE, INTERVAL 1 DAY), ' 11:30:00'), 45, 'Bilan esthétique et panoramique', 'CONFIRME', 'Attention allergie pénicilline'),
 (2, 2, CONCAT(CURRENT_DATE, ' 15:00:00'), 60, 'Extraction dent de sagesse 38', 'PLANIFIE', 'Prévoir ordonnance post-opératoire');
 
 -- 5. Consultations
 INSERT INTO consultation (rendez_vous_id, patient_id, dentiste_id, date_consultation, motif, diagnostic, observations) VALUES
 (1, 1, 2, '2026-10-15 09:35:00', 'Douleur aiguë molaire inférieure droite (46)', 'Pulpite irréversible aiguë sur la 46 avec réaction péri-apicale débutante', 'Anesthésie locale sans vasoconstricteur (HTA), biopulpectomie réalisée sous digue.'),
-(2, 2, 3, '2026-10-20 11:05:00', 'Détartrage et contrôle esthétique', 'Gingivite tartrique modérée localisée au secteur incisivo-canin inférieur', 'Détartrage ultrasonique complet et enseignement à l''hygiène bucco-dentaire.'),
+(2, 2, 2, '2026-10-20 11:05:00', 'Détartrage et contrôle esthétique', 'Gingivite tartrique modérée localisée au secteur incisivo-canin inférieur', 'Détartrage ultrasonique complet et enseignement à l''hygiène bucco-dentaire.'),
 (3, 3, 2, '2026-11-05 14:35:00', 'Pose couronne Zircone sur dent 26', 'Délabrement coronaire post-endodontique de la 26 nécessitant une couronne', 'Essayage, contrôle de l''occlusion et assemblage définitif de la couronne zircone.'),
-(4, 4, 3, '2026-11-10 10:05:00', 'Soin carie prémolaire et bilan orthodontique', 'Lésion carieuse dentinaire moyenne sur 14 (Classe II)', 'Éviction carieuse et restauration composite stratifiée sur la 14.');
+(4, 4, 2, '2026-11-10 10:05:00', 'Soin carie prémolaire et bilan orthodontique', 'Lésion carieuse dentinaire moyenne sur 14 (Classe II)', 'Éviction carieuse et restauration composite stratifiée sur la 14.');
 
 -- 6. Actes Réalisés
 INSERT INTO acte_realise (consultation_id, acte_id, numero_dent, quantite, prix_applique, remarque) VALUES

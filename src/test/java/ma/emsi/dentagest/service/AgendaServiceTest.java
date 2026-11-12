@@ -33,15 +33,15 @@ class AgendaServiceTest {
     @Test
     @DisplayName("Modélisation de l'agenda d'un dentiste sous forme Map<LocalDate, List<RendezVous>>")
     void testConstruireAgendaDentisteMap() {
-        Map<LocalDate, List<RendezVous>> agendaDrAlami = agendaService.construireAgendaDentiste(2);
+        Map<LocalDate, List<RendezVous>> agendaDrAyoub = agendaService.construireAgendaDentiste(2);
 
-        assertNotNull(agendaDrAlami, "L'agenda ne doit pas être nul");
-        assertFalse(agendaDrAlami.isEmpty(), "L'agenda du Dr. Alami doit contenir des dates");
-        assertTrue(agendaDrAlami.containsKey(LocalDate.now()),
+        assertNotNull(agendaDrAyoub, "L'agenda ne doit pas être nul");
+        assertFalse(agendaDrAyoub.isEmpty(), "L'agenda du Dr. Ayoub doit contenir des dates");
+        assertTrue(agendaDrAyoub.containsKey(LocalDate.now()),
                 "L'agenda doit contenir les rendez-vous prévus aujourd'hui");
 
-        List<RendezVous> rdvsAujourdhui = agendaDrAlami.get(LocalDate.now());
-        assertEquals(3, rdvsAujourdhui.size(), "Le Dr. Alami a 3 rendez-vous programmés aujourd'hui");
+        List<RendezVous> rdvsAujourdhui = agendaDrAyoub.get(LocalDate.now());
+        assertEquals(3, rdvsAujourdhui.size(), "Le Dr. Ayoub a 3 rendez-vous programmés aujourd'hui");
     }
 
     @Test

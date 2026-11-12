@@ -164,7 +164,7 @@ public class LoginFrame extends JFrame {
 
         txtUsername.setFont(new Font("Segoe UI", Font.PLAIN, 13));
         fixerLargeur(txtUsername, 40);
-        txtUsername.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Nom d'utilisateur (ex: dr.ayoub)");
+        txtUsername.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Ex: ayoub, ibtissam, adam");
         txtUsername.putClientProperty(FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, true);
         formCol.add(txtUsername);
         formCol.add(Box.createVerticalStrut(18));
@@ -208,13 +208,12 @@ public class LoginFrame extends JFrame {
         lblDemo.setForeground(UITheme.TEXT_MUTED);
         demoFooter.add(lblDemo, BorderLayout.NORTH);
 
-        JPanel pillsGrid = new JPanel(new GridLayout(1, 4, 8, 0));
+        JPanel pillsGrid = new JPanel(new GridLayout(1, 3, 10, 0));
         pillsGrid.setOpaque(false);
         pillsGrid.setPreferredSize(new Dimension(FORM_WIDTH, 34));
-        pillsGrid.add(creerBoutonCompte("Dr. Ayoub", "dr.ayoub", "dent123"));
-        pillsGrid.add(creerBoutonCompte("Dr. Alami", "dr.alami", "dent123"));
-        pillsGrid.add(creerBoutonCompte("Secrétaire", "sec.salma", "sec123"));
-        pillsGrid.add(creerBoutonCompte("Admin", "admin", "admin123"));
+        pillsGrid.add(creerBoutonCompte("Ayoub (Dentiste)", "ayoub", "dent123"));
+        pillsGrid.add(creerBoutonCompte("Ibtissam (Secrétaire)", "ibtissam", "sec123"));
+        pillsGrid.add(creerBoutonCompte("Adam (Admin)", "adam", "admin123"));
         demoFooter.add(pillsGrid, BorderLayout.CENTER);
 
         rightPanel.add(demoFooter, BorderLayout.SOUTH);

@@ -78,23 +78,23 @@ class StatistiquesEtCollectionsTest {
     @Test
     @DisplayName("Authentification SHA-256 (RG-08) et contrôle d'accès par rôle (RBAC)")
     void testAuthentificationEtRbac() throws AuthentificationException {
-        Utilisateur drAyoub = authService.authentifier("dr.ayoub", "dent123");
-        assertInstanceOf(Dentiste.class, drAyoub);
-        assertEquals(RoleUtilisateur.DENTISTE, drAyoub.getRole());
-
-        Utilisateur dentiste = authService.authentifier("dr.alami", "dent123");
+        Utilisateur dentiste = authService.authentifier("ayoub", "dent123");
         assertInstanceOf(Dentiste.class, dentiste);
         assertEquals(RoleUtilisateur.DENTISTE, dentiste.getRole());
 
         assertTrue(authService.aAccesAuModule(dentiste, "CONSULTATIONS"));
         assertFalse(authService.aAccesAuModule(dentiste, "UTILISATEURS"));
 
-        Utilisateur secretaire = authService.authentifier("sec.salma", "sec123");
+        Utilisateur secretaire = authService.authentifier("ibtissam", "sec123");
         assertInstanceOf(Secretaire.class, secretaire);
         assertFalse(authService.aAccesAuModule(secretaire, "CONSULTATIONS"),
                 "Une secrétaire ne doit pas avoir accès à la saisie clinique des consultations");
 
+        Utilisateur admin = authService.authentifier("adam", "admin123");
+        assertInstanceOf(Administrateur.class, admin);
+        assertTrue(authService.aAccesAuModule(admin, "UTILISATEURS"));
+
         assertThrows(AuthentificationException.class,
-                () -> authService.authentifier("dr.alami", "mauvais_mot_de_passe"));
+                () -> authService.authentifier("ayoub", "mauvais_mot_de_passe"));
     }
 }

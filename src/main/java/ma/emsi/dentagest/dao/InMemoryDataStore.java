@@ -58,32 +58,22 @@ public final class InMemoryDataStore {
         PAIEMENTS.clear();
         DOCUMENTS.clear();
 
-        // 1. Utilisateurs
-        Administrateur admin = new Administrateur(1, "EL FASSI", "Karim", "AB102030", "0661102030",
-                "k.elfassi@dentagest.ma", "Bd Zerktouni, Casablanca",
-                "admin", PasswordUtils.hashPassword("admin123"), 3, true, LocalDateTime.now().minusMonths(3));
-        Dentiste d1 = new Dentiste(2, "ALAMI", "Youssef", "BE445566", "0661445566",
-                "y.alami@dentagest.ma", "Quartier Maarif, Casablanca",
-                "dr.alami", PasswordUtils.hashPassword("dent123"),
+        // 1. Utilisateurs (Adam, Ayoub, Ibtissam)
+        Administrateur admin = new Administrateur(1, "ADAM", "", "AB102030", "0661102030",
+                "adam@dentagest.ma", "Bd Zerktouni, Casablanca",
+                "adam", PasswordUtils.hashPassword("admin123"), 3, true, LocalDateTime.now().minusMonths(3));
+        Dentiste d1 = new Dentiste(2, "AYOUB", "", "BE445566", "0661445566",
+                "ayoub@dentagest.ma", "Quartier Maarif, Casablanca",
+                "ayoub", PasswordUtils.hashPassword("dent123"),
                 "Chirurgie Dentaire & Implantologie", "ONMD-1042", true, LocalDateTime.now().minusMonths(3));
-        Dentiste d2 = new Dentiste(3, "BENNANI", "Nadia", "BK778899", "0662778899",
-                "n.bennani@dentagest.ma", "Quartier Gauthier, Casablanca",
-                "dr.bennani", PasswordUtils.hashPassword("dent123"),
-                "Orthodontie & Esthétique", "ONMD-2089", true, LocalDateTime.now().minusMonths(3));
-        Secretaire sec = new Secretaire(4, "TAZI", "Salma", "BH334455", "0663334455",
-                "s.tazi@dentagest.ma", "2 Mars, Casablanca",
-                "sec.salma", PasswordUtils.hashPassword("sec123"),
+        Secretaire sec = new Secretaire(3, "IBTISSAM", "", "BH334455", "0663334455",
+                "ibtissam@dentagest.ma", "2 Mars, Casablanca",
+                "ibtissam", PasswordUtils.hashPassword("sec123"),
                 "Secrétaire Médicale Principale", new BigDecimal("1200.00"), true, LocalDateTime.now().minusMonths(3));
-        Dentiste d3 = new Dentiste(5, "AYOUB", "Docteur", "BK909011", "0661909011",
-                "dr.ayoub@dentagest.ma", "Bd d'Anfa, Casablanca",
-                "dr.ayoub", PasswordUtils.hashPassword("dent123"),
-                "Parodontologie & Esthétique Dentaire", "ONMD-3055", true, LocalDateTime.now().minusMonths(1));
 
         UTILISATEURS.put(admin.getId(), admin);
         UTILISATEURS.put(d1.getId(), d1);
-        UTILISATEURS.put(d2.getId(), d2);
         UTILISATEURS.put(sec.getId(), sec);
-        UTILISATEURS.put(d3.getId(), d3);
 
         // 2. Patients
         Patient p1 = new Patient(1, "DOS-2026-001", "MANSOURI", "Amine", "BK512340",
@@ -138,12 +128,12 @@ public final class InMemoryDataStore {
         LocalDate today = LocalDate.now();
         List<RendezVous> rdvsInit = List.of(
                 creerRdv(1, p1, d1, LocalDateTime.of(2026, 10, 15, 9, 30), 45, "Douleur aiguë molaire inférieure droite (46)", StatutRendezVous.TERMINE, "Urgence endodontique traitée"),
-                creerRdv(2, p2, d2, LocalDateTime.of(2026, 10, 20, 11, 0), 30, "Détartrage et contrôle esthétique", StatutRendezVous.TERMINE, "RAS, patiente coopérante"),
+                creerRdv(2, p2, d1, LocalDateTime.of(2026, 10, 20, 11, 0), 30, "Détartrage et contrôle esthétique", StatutRendezVous.TERMINE, "RAS, patiente coopérante"),
                 creerRdv(3, p3, d1, LocalDateTime.of(2026, 11, 5, 14, 30), 60, "Pose couronne Zircone sur dent 26", StatutRendezVous.TERMINE, "Scellement définitif réalisé"),
-                creerRdv(4, p4, d2, LocalDateTime.of(2026, 11, 10, 10, 0), 45, "Soin carie prémolaire et bilan orthodontique", StatutRendezVous.TERMINE, "Suivi programmé"),
+                creerRdv(4, p4, d1, LocalDateTime.of(2026, 11, 10, 10, 0), 45, "Soin carie prémolaire et bilan orthodontique", StatutRendezVous.TERMINE, "Suivi programmé"),
                 creerRdv(5, p5, d1, today.atTime(9, 0), 30, "Contrôle post-extraction et détartrage", StatutRendezVous.CONFIRME, "Patient ponctuel"),
                 creerRdv(6, p6, d1, today.atTime(10, 30), 45, "Sensibilité gingivale et soin composite", StatutRendezVous.PLANIFIE, "Précaution grossesse 2e trimestre"),
-                creerRdv(7, p1, d2, today.atTime(11, 30), 45, "Bilan esthétique et panoramique", StatutRendezVous.CONFIRME, "Attention allergie pénicilline"),
+                creerRdv(7, p1, d1, today.plusDays(1).atTime(11, 30), 45, "Bilan esthétique et panoramique", StatutRendezVous.CONFIRME, "Attention allergie pénicilline"),
                 creerRdv(8, p2, d1, today.atTime(15, 0), 60, "Extraction dent de sagesse 38", StatutRendezVous.PLANIFIE, "Prévoir ordonnance post-opératoire")
         );
         for (RendezVous r : rdvsInit) {
@@ -158,12 +148,12 @@ public final class InMemoryDataStore {
         c1.setPatient(p1);
         c1.setDentiste(d1);
 
-        Consultation c2 = new Consultation(2, 2, 2, 3, LocalDateTime.of(2026, 10, 20, 11, 5),
+        Consultation c2 = new Consultation(2, 2, 2, 2, LocalDateTime.of(2026, 10, 20, 11, 5),
                 "Détartrage et contrôle esthétique",
                 "Gingivite tartrique modérée localisée au secteur incisivo-canin inférieur",
                 "Détartrage ultrasonique complet et enseignement à l'hygiène bucco-dentaire.");
         c2.setPatient(p2);
-        c2.setDentiste(d2);
+        c2.setDentiste(d1);
 
         Consultation c3 = new Consultation(3, 3, 3, 2, LocalDateTime.of(2026, 11, 5, 14, 35),
                 "Pose couronne Zircone sur dent 26",
@@ -172,12 +162,12 @@ public final class InMemoryDataStore {
         c3.setPatient(p3);
         c3.setDentiste(d1);
 
-        Consultation c4 = new Consultation(4, 4, 4, 3, LocalDateTime.of(2026, 11, 10, 10, 5),
+        Consultation c4 = new Consultation(4, 4, 4, 2, LocalDateTime.of(2026, 11, 10, 10, 5),
                 "Soin carie prémolaire et bilan orthodontique",
                 "Lésion carieuse dentinaire moyenne sur 14 (Classe II)",
                 "Éviction carieuse et restauration composite stratifiée sur la 14.");
         c4.setPatient(p4);
-        c4.setDentiste(d2);
+        c4.setDentiste(d1);
 
         List<ActeRealise> arsInit = List.of(
                 creerActeRealise(1, 1, ACTES.get(1), 0, 1, new BigDecimal("200.00"), "Consultation d'urgence"),
