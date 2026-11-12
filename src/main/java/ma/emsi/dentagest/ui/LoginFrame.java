@@ -8,17 +8,21 @@ import ma.emsi.dentagest.util.DatabaseConnection;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.geom.Line2D;
 import java.awt.geom.RoundRectangle2D;
 
 /**
- * Fenêtre d'authentification sobre et professionnelle de DentaGest.
- * Vérifie l'identifiant et l'empreinte SHA-256 (RG-08) de manière asynchrone via {@link SwingWorker}.
+ * Fenêtre d'authentification à deux colonnes de DentaGest.
+ * Conçue avec une mise en page architecturale sobre et des dimensions explicites
+ * garantissant l'absence totale de coupure de texte sur toutes les échelles DPI Windows.
  */
 public class LoginFrame extends JFrame {
 
+    private static final int FORM_WIDTH = 372;
+
     private final AuthentificationService authService;
-    private final JTextField txtUsername = new JTextField(22);
-    private final JPasswordField txtPassword = new JPasswordField(22);
+    private final JTextField txtUsername = new JTextField();
+    private final JPasswordField txtPassword = new JPasswordField();
     private final JLabel lblMessage = new JLabel(" ");
     private final JButton btnConnexion = UITheme.creerBouton("Se connecter", UITheme.PRIMARY);
 
@@ -26,140 +30,197 @@ public class LoginFrame extends JFrame {
         this.authService = authService;
         setTitle("DentaGest — Authentification");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(480, 560);
+        initialiserInterface();
+        pack();
         setLocationRelativeTo(null);
         setResizable(false);
-        initialiserInterface();
     }
 
     private void initialiserInterface() {
-        JPanel root = new JPanel(new GridBagLayout());
-        root.setBackground(UITheme.BG_LIGHT);
-        root.setBorder(BorderFactory.createEmptyBorder(24, 28, 24, 28));
+        JPanel root = new JPanel(new BorderLayout(0, 0));
+        root.setPreferredSize(new Dimension(860, 540));
 
-        // Carte centrale blanche à bordure fine
-        JPanel card = new JPanel(new BorderLayout(0, 18));
-        card.setBackground(Color.WHITE);
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(UITheme.BORDER_COLOR, 1),
-                BorderFactory.createEmptyBorder(32, 36, 28, 36)
-        ));
-        card.setPreferredSize(new Dimension(410, 490));
-
-        // 1. En-tête minimaliste avec emblème géométrique
-        JPanel header = new JPanel();
-        header.setOpaque(false);
-        header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
-
-        JPanel badgeIcon = new JPanel() {
+        // 1. Colonne gauche (360px) : Panneau éditorial sobre
+        JPanel leftPanel = new JPanel() {
             @Override
             protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_LCD_HRGB);
+
+                int w = getWidth();
+                int h = getHeight();
+
+                // Fond ardoise profond (#0F172A)
+                g2.setColor(UITheme.PRIMARY_DARK);
+                g2.fillRect(0, 0, w, h);
+
+                // Bordure droite subtile 1px
+                g2.setColor(new Color(30, 41, 59));
+                g2.drawLine(w - 1, 0, w - 1, h);
+
+                int padX = 40;
+
+                // En-tête : Emblème + Nom de l'application
                 g2.setColor(UITheme.PRIMARY);
-                g2.fill(new RoundRectangle2D.Float(0, 0, 40, 40, 10, 10));
+                g2.fill(new RoundRectangle2D.Float(padX, 42, 30, 30, 8, 8));
                 g2.setColor(Color.WHITE);
-                g2.setStroke(new BasicStroke(2.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                g2.drawLine(20, 12, 20, 28);
-                g2.drawLine(12, 20, 28, 20);
+                g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.draw(new Line2D.Float(padX + 15, 49, padX + 15, 65));
+                g2.draw(new Line2D.Float(padX + 7, 57, padX + 23, 57));
+
+                g2.setFont(new Font("Segoe UI", Font.BOLD, 18));
+                g2.setColor(Color.WHITE);
+                g2.drawString("DentaGest", padX + 42, 63);
+
+                // Titre éditorial central
+                g2.setFont(new Font("Segoe UI", Font.BOLD, 11));
+                g2.setColor(new Color(56, 189, 248));
+                g2.drawString("PLATEFORME CLINIQUE", padX, 148);
+
+                g2.setFont(new Font("Segoe UI", Font.BOLD, 24));
+                g2.setColor(Color.WHITE);
+                g2.drawString("Gestion de Cabinet", padX, 180);
+                g2.drawString("Dentaire", padX, 210);
+
+                // Filet d'accentuation
+                g2.setColor(UITheme.PRIMARY);
+                g2.fillRect(padX, 228, 36, 3);
+
+                // Liste structurée des modules métiers
+                dessinerElementModule(g2, padX, 272, "01", "Dossiers & Suivi Patients",
+                        "Fiches cliniques, antécédents et recherche");
+                dessinerElementModule(g2, padX, 334, "02", "Agenda & Consultations",
+                        "Planification par praticien, actes et ordonnances");
+                dessinerElementModule(g2, padX, 396, "03", "Caisse & Facturation",
+                        "Encaissements transactionnels et statistiques");
+
+                // Ligne de séparation bas de page
+                g2.setColor(new Color(30, 41, 59));
+                g2.drawLine(padX, h - 72, w - padX, h - 72);
+
+                // Indicateur de base de données en bas
+                boolean dbOk = DatabaseConnection.isDatabaseAvailable();
+                g2.setColor(dbOk ? new Color(16, 185, 129) : new Color(56, 189, 248));
+                g2.fillOval(padX, h - 46, 8, 8);
+
+                g2.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+                g2.setColor(new Color(148, 163, 184));
+                String etatDb = dbOk
+                        ? "MySQL 8 connecté (mode persistant)"
+                        : "Mode autonome en mémoire actif";
+                g2.drawString(etatDb, padX + 16, h - 38);
+
                 g2.dispose();
             }
+
+            private void dessinerElementModule(Graphics2D g2, int x, int y, String num, String titre, String desc) {
+                g2.setFont(new Font("Segoe UI", Font.BOLD, 11));
+                g2.setColor(new Color(56, 189, 248));
+                g2.drawString(num, x, y);
+
+                g2.setFont(new Font("Segoe UI", Font.BOLD, 13));
+                g2.setColor(new Color(241, 245, 249));
+                g2.drawString(titre, x + 26, y);
+
+                g2.setFont(new Font("Segoe UI", Font.PLAIN, 11));
+                g2.setColor(new Color(148, 163, 184));
+                g2.drawString(desc, x + 26, y + 18);
+            }
         };
-        badgeIcon.setOpaque(false);
-        badgeIcon.setPreferredSize(new Dimension(40, 40));
-        badgeIcon.setMaximumSize(new Dimension(40, 40));
-        badgeIcon.setAlignmentX(Component.LEFT_ALIGNMENT);
+        leftPanel.setPreferredSize(new Dimension(360, 540));
 
-        JLabel lblTitre = new JLabel("DentaGest");
-        lblTitre.setFont(new Font("Segoe UI", Font.BOLD, 22));
+        // 2. Colonne droite (500px) : Formulaire d'authentification spacieux
+        JPanel rightPanel = new JPanel(new BorderLayout());
+        rightPanel.setBackground(Color.WHITE);
+        rightPanel.setPreferredSize(new Dimension(500, 540));
+        rightPanel.setBorder(BorderFactory.createEmptyBorder(48, 64, 34, 64));
+
+        JPanel formCol = new JPanel();
+        formCol.setOpaque(false);
+        formCol.setLayout(new BoxLayout(formCol, BoxLayout.Y_AXIS));
+
+        JLabel lblTitre = new JLabel("Connexion");
+        lblTitre.setFont(new Font("Segoe UI", Font.BOLD, 24));
         lblTitre.setForeground(UITheme.TEXT_DARK);
-        lblTitre.setAlignmentX(Component.LEFT_ALIGNMENT);
+        fixerLargeur(lblTitre, 32);
 
-        JLabel lblSousTitre = new JLabel("Système de gestion de cabinet dentaire");
-        lblSousTitre.setFont(UITheme.FONT_REGULAR);
+        JLabel lblSousTitre = new JLabel("Entrez vos identifiants pour accéder à votre session");
+        lblSousTitre.setFont(new Font("Segoe UI", Font.PLAIN, 13));
         lblSousTitre.setForeground(UITheme.TEXT_MUTED);
-        lblSousTitre.setAlignmentX(Component.LEFT_ALIGNMENT);
+        fixerLargeur(lblSousTitre, 22);
 
-        header.add(badgeIcon);
-        header.add(Box.createVerticalStrut(14));
-        header.add(lblTitre);
-        header.add(Box.createVerticalStrut(3));
-        header.add(lblSousTitre);
-        card.add(header, BorderLayout.NORTH);
+        formCol.add(lblTitre);
+        formCol.add(Box.createVerticalStrut(4));
+        formCol.add(lblSousTitre);
+        formCol.add(Box.createVerticalStrut(32));
 
-        // 2. Champs de saisie
-        JPanel form = new JPanel(new GridBagLayout());
-        form.setOpaque(false);
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(4, 0, 4, 0);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.weightx = 1.0;
-        gbc.gridx = 0;
+        // Champ Identifiant
+        JLabel lblUser = UITheme.creerLabelObligatoire("Identifiant");
+        fixerLargeur(lblUser, 22);
+        formCol.add(lblUser);
+        formCol.add(Box.createVerticalStrut(6));
 
-        gbc.gridy = 0;
-        form.add(UITheme.creerLabelObligatoire("Identifiant"), gbc);
-
-        gbc.gridy = 1;
-        txtUsername.setFont(UITheme.FONT_REGULAR);
-        txtUsername.setPreferredSize(new Dimension(320, 38));
-        txtUsername.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Nom d'utilisateur");
+        txtUsername.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        fixerLargeur(txtUsername, 40);
+        txtUsername.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Nom d'utilisateur (ex: dr.ayoub)");
         txtUsername.putClientProperty(FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, true);
-        form.add(txtUsername, gbc);
+        formCol.add(txtUsername);
+        formCol.add(Box.createVerticalStrut(18));
 
-        gbc.gridy = 2;
-        gbc.insets = new Insets(12, 0, 4, 0);
-        form.add(UITheme.creerLabelObligatoire("Mot de passe"), gbc);
+        // Champ Mot de passe
+        JLabel lblPass = UITheme.creerLabelObligatoire("Mot de passe");
+        fixerLargeur(lblPass, 22);
+        formCol.add(lblPass);
+        formCol.add(Box.createVerticalStrut(6));
 
-        gbc.gridy = 3;
-        gbc.insets = new Insets(4, 0, 4, 0);
-        txtPassword.setFont(UITheme.FONT_REGULAR);
-        txtPassword.setPreferredSize(new Dimension(320, 38));
+        txtPassword.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        fixerLargeur(txtPassword, 40);
         txtPassword.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Mot de passe");
         txtPassword.putClientProperty(FlatClientProperties.STYLE, "showRevealButton: true");
-        form.add(txtPassword, gbc);
+        formCol.add(txtPassword);
+        formCol.add(Box.createVerticalStrut(10));
 
-        gbc.gridy = 4;
+        // Message d'erreur ou d'état
         lblMessage.setFont(UITheme.FONT_SMALL);
         lblMessage.setForeground(UITheme.DANGER);
-        form.add(lblMessage, gbc);
+        fixerLargeur(lblMessage, 20);
+        formCol.add(lblMessage);
+        formCol.add(Box.createVerticalStrut(10));
 
-        gbc.gridy = 5;
-        gbc.insets = new Insets(8, 0, 4, 0);
-        btnConnexion.setPreferredSize(new Dimension(320, 40));
-        form.add(btnConnexion, gbc);
+        // Bouton principal Se connecter (hauteur fixe 42px garantie)
+        fixerLargeur(btnConnexion, 42);
+        formCol.add(btnConnexion);
 
-        card.add(form, BorderLayout.CENTER);
+        rightPanel.add(formCol, BorderLayout.CENTER);
 
-        // 3. Pied de carte : Sélecteur discret de comptes de démonstration + état BD
-        JPanel footer = new JPanel(new BorderLayout(0, 8));
-        footer.setOpaque(false);
-        footer.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, UITheme.BORDER_COLOR));
+        // Sélecteur de profils de démonstration en bas à droite
+        JPanel demoFooter = new JPanel(new BorderLayout(0, 10));
+        demoFooter.setOpaque(false);
+        demoFooter.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, UITheme.BORDER_COLOR),
+                BorderFactory.createEmptyBorder(16, 0, 0, 0)
+        ));
 
-        JLabel lblComptes = new JLabel("Comptes d'essai :");
-        lblComptes.setFont(new Font("Segoe UI", Font.BOLD, 11));
-        lblComptes.setForeground(UITheme.TEXT_MUTED);
-        lblComptes.setBorder(BorderFactory.createEmptyBorder(10, 0, 2, 0));
-        footer.add(lblComptes, BorderLayout.NORTH);
+        JLabel lblDemo = new JLabel("Comptes de démonstration (connexion en un clic) :");
+        lblDemo.setFont(new Font("Segoe UI", Font.BOLD, 11));
+        lblDemo.setForeground(UITheme.TEXT_MUTED);
+        demoFooter.add(lblDemo, BorderLayout.NORTH);
 
-        JPanel pillsGrid = new JPanel(new GridLayout(2, 2, 6, 6));
+        JPanel pillsGrid = new JPanel(new GridLayout(1, 4, 8, 0));
         pillsGrid.setOpaque(false);
+        pillsGrid.setPreferredSize(new Dimension(FORM_WIDTH, 34));
         pillsGrid.add(creerBoutonCompte("Dr. Ayoub", "dr.ayoub", "dent123"));
         pillsGrid.add(creerBoutonCompte("Dr. Alami", "dr.alami", "dent123"));
         pillsGrid.add(creerBoutonCompte("Secrétaire", "sec.salma", "sec123"));
-        pillsGrid.add(creerBoutonCompte("Administrateur", "admin", "admin123"));
-        footer.add(pillsGrid, BorderLayout.CENTER);
+        pillsGrid.add(creerBoutonCompte("Admin", "admin", "admin123"));
+        demoFooter.add(pillsGrid, BorderLayout.CENTER);
 
-        String etatDb = DatabaseConnection.isDatabaseAvailable()
-                ? "MySQL 8 connecté (localhost:3306)"
-                : "Base de données : Mode autonome en mémoire";
-        JLabel lblDb = new JLabel(etatDb);
-        lblDb.setFont(new Font("Segoe UI", Font.PLAIN, 11));
-        lblDb.setForeground(UITheme.TEXT_MUTED);
-        lblDb.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
-        footer.add(lblDb, BorderLayout.SOUTH);
+        rightPanel.add(demoFooter, BorderLayout.SOUTH);
 
-        card.add(footer, BorderLayout.SOUTH);
-        root.add(card);
+        root.add(leftPanel, BorderLayout.WEST);
+        root.add(rightPanel, BorderLayout.CENTER);
 
         btnConnexion.addActionListener(e -> lancerAuthentification());
         txtPassword.addActionListener(e -> lancerAuthentification());
@@ -167,10 +228,23 @@ public class LoginFrame extends JFrame {
         setContentPane(root);
     }
 
+    private void fixerLargeur(JComponent comp, int hauteur) {
+        Dimension dim = new Dimension(FORM_WIDTH, hauteur);
+        comp.setPreferredSize(dim);
+        comp.setMinimumSize(dim);
+        comp.setMaximumSize(dim);
+        comp.setAlignmentX(Component.LEFT_ALIGNMENT);
+    }
+
     private JButton creerBoutonCompte(String label, String user, String pass) {
-        JButton btn = UITheme.creerBouton(label, UITheme.TEXT_MUTED);
+        JButton btn = new JButton(label);
         btn.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        btn.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
+        btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        btn.setFocusPainted(false);
+        btn.putClientProperty(FlatClientProperties.STYLE,
+                "arc: 6; background: #F8FAFC; foreground: #334155; "
+                        + "hoverBackground: #E2E8F0; borderColor: #CBD5E1; borderWidth: 1; "
+                        + "focusWidth: 0; margin: 4,4,4,4");
         btn.addActionListener(e -> {
             txtUsername.setText(user);
             txtPassword.setText(pass);
@@ -185,7 +259,7 @@ public class LoginFrame extends JFrame {
 
         btnConnexion.setEnabled(false);
         lblMessage.setForeground(UITheme.TEXT_MUTED);
-        lblMessage.setText("Vérification en cours...");
+        lblMessage.setText("Vérification des identifiants...");
 
         SwingWorker<Utilisateur, Void> worker = new SwingWorker<>() {
             @Override

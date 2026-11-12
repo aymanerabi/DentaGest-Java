@@ -8,14 +8,12 @@ import javax.swing.border.Border;
 import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.JTableHeader;
 import java.awt.*;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
 
 /**
  * Système de design sobre et éditorial pour DentaGest.
- * Inspiré des logiciels médicaux professionnels (typographie nette, bordures fines 1px,
- * hiérarchie neutre sans couleurs criardes ni bordures Swing héritées).
+ * Utilise le moteur de rendu natif FlatLaf (compatible High-DPI Windows) sans HTML dans les labels
+ * afin d'éviter toute coupure verticale de texte.
  */
 public final class UITheme {
 
@@ -54,8 +52,12 @@ public final class UITheme {
             UIManager.put("ScrollBar.width", 10);
             UIManager.put("ScrollBar.thumbInsets", new Insets(2, 2, 2, 2));
             UIManager.put("Component.focusWidth", 1);
+            UIManager.put("Component.innerFocusWidth", 0);
             UIManager.put("Component.focusColor", PRIMARY);
             UIManager.put("Component.borderColor", INPUT_BORDER);
+            UIManager.put("TextField.margin", new Insets(6, 10, 6, 10));
+            UIManager.put("PasswordField.margin", new Insets(6, 10, 6, 10));
+            UIManager.put("Button.margin", new Insets(6, 14, 6, 14));
             UIManager.put("Table.showHorizontalLines", true);
             UIManager.put("Table.showVerticalLines", false);
             UIManager.put("Table.intercellSpacing", new Dimension(0, 1));
@@ -72,7 +74,7 @@ public final class UITheme {
     }
 
     /**
-     * Crée un bouton d'action primaire plein (bleu clinique sobre) ou secondaire/neutre avec contour fin.
+     * Crée un bouton utilisant le rendu natif FlatLaf (texte parfaitement centré verticalement et horizontalement).
      */
     public static JButton creerBouton(String texte, Color couleurReference) {
         return creerBoutonAvecIcone(texte, null, couleurReference);
@@ -82,61 +84,41 @@ public final class UITheme {
         boolean estSecondaire = couleurReference.equals(TEXT_MUTED) || couleurReference.equals(ACCENT);
         boolean estDanger = couleurReference.equals(DANGER);
 
-        Color bgNormal = estSecondaire ? Color.WHITE : (estDanger ? new Color(254, 242, 242) : PRIMARY);
-        Color bgHover = estSecondaire ? SUBTLE_BG : (estDanger ? new Color(254, 226, 226) : new Color(12, 61, 105));
-        Color fgColor = estSecondaire ? new Color(51, 65, 85) : (estDanger ? DANGER : Color.WHITE);
-        Color borderColor = estSecondaire ? INPUT_BORDER : (estDanger ? new Color(252, 165, 165) : PRIMARY);
+        JButton btn = new JButton(texte);
+        btn.setFont(FONT_BOLD);
+        btn.setFocusPainted(false);
+        btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
-        JButton btn = new JButton(texte) {
-            private boolean survol = false;
-
-            {
-                addMouseListener(new MouseAdapter() {
-                    @Override
-                    public void mouseEntered(MouseEvent e) {
-                        survol = true;
-                        repaint();
-                    }
-
-                    @Override
-                    public void mouseExited(MouseEvent e) {
-                        survol = false;
-                        repaint();
-                    }
-                });
-            }
-
-            @Override
-            protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(isEnabled() ? (survol ? bgHover : bgNormal) : SUBTLE_BG);
-                g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), 8, 8));
-                g2.setColor(isEnabled() ? borderColor : BORDER_COLOR);
-                g2.draw(new RoundRectangle2D.Float(0.5f, 0.5f, getWidth() - 1f, getHeight() - 1f, 8, 8));
-                g2.dispose();
-                super.paintComponent(g);
-            }
-        };
+        Color fgColor;
+        if (estSecondaire) {
+            fgColor = new Color(51, 65, 85);
+            btn.putClientProperty(FlatClientProperties.STYLE,
+                    "arc: 8; background: #FFFFFF; foreground: #334155; "
+                            + "hoverBackground: #F1F5F9; pressedBackground: #E2E8F0; "
+                            + "borderColor: #CBD5E1; borderWidth: 1; focusWidth: 0; margin: 7,14,7,14");
+        } else if (estDanger) {
+            fgColor = DANGER;
+            btn.putClientProperty(FlatClientProperties.STYLE,
+                    "arc: 8; background: #FEF2F2; foreground: #DC2626; "
+                            + "hoverBackground: #FEE2E2; pressedBackground: #FECACA; "
+                            + "borderColor: #FCA5A5; borderWidth: 1; focusWidth: 0; margin: 7,14,7,14");
+        } else {
+            fgColor = Color.WHITE;
+            btn.putClientProperty(FlatClientProperties.STYLE,
+                    "arc: 8; background: #0F4C81; foreground: #FFFFFF; "
+                            + "hoverBackground: #0C3D69; pressedBackground: #092E50; "
+                            + "borderWidth: 0; focusWidth: 0; margin: 7,16,7,16");
+        }
 
         if (iconType != null) {
             btn.setIcon(VectorIcons.of(iconType, 15, fgColor));
             btn.setIconTextGap(8);
         }
-        btn.setFont(FONT_BOLD);
-        btn.setForeground(fgColor);
-        btn.setContentAreaFilled(false);
-        btn.setBorderPainted(false);
-        btn.setFocusPainted(false);
-        btn.setOpaque(false);
-        btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        btn.setBorder(BorderFactory.createEmptyBorder(8, 15, 8, 15));
         return btn;
     }
 
     /**
-     * Crée un conteneur de section propre (carte blanche, en-tête typographique et séparateur fin 1px)
-     * en remplacement total des anciens TitledBorder de Swing.
+     * Crée un conteneur de section propre (carte blanche, en-tête typographique et séparateur fin 1px).
      */
     public static JPanel creerCarteSection(String titre, String sousTitre, JComponent contenuCentral, JComponent piedDePage) {
         JPanel card = new JPanel(new BorderLayout(0, 0));
@@ -180,9 +162,43 @@ public final class UITheme {
         return card;
     }
 
+    /**
+     * Crée un label de champ obligatoire SANS utiliser de balises HTML (évite le bug Swing High-DPI qui coupe le haut du texte).
+     */
     public static JLabel creerLabelObligatoire(String texte) {
         String clean = texte.endsWith(":") ? texte.substring(0, texte.length() - 1).trim() : texte;
-        JLabel lbl = new JLabel("<html>" + clean + " <font color='#DC2626'>*</font></html>");
+        JLabel lbl = new JLabel(clean) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g2.setFont(getFont());
+                FontMetrics fm = g2.getFontMetrics();
+                int x = fm.stringWidth(getText()) + 5;
+                int y = ((getHeight() - fm.getHeight()) / 2) + fm.getAscent();
+                g2.setColor(DANGER);
+                g2.drawString("*", x, y);
+                g2.dispose();
+            }
+
+            @Override
+            public Dimension getPreferredSize() {
+                Dimension d = super.getPreferredSize();
+                return new Dimension(d.width + 28, Math.max(d.height + 2, 20));
+            }
+
+            @Override
+            public Dimension getMinimumSize() {
+                return getPreferredSize();
+            }
+
+            @Override
+            public Dimension getMaximumSize() {
+                Dimension d = getPreferredSize();
+                return new Dimension(Math.max(d.width, 372), d.height);
+            }
+        };
         lbl.setFont(new Font("Segoe UI", Font.BOLD, 12));
         lbl.setForeground(new Color(51, 65, 85));
         return lbl;
@@ -190,7 +206,13 @@ public final class UITheme {
 
     public static JLabel creerLabelChamp(String texte) {
         String clean = texte.endsWith(":") ? texte.substring(0, texte.length() - 1).trim() : texte;
-        JLabel lbl = new JLabel(clean);
+        JLabel lbl = new JLabel(clean) {
+            @Override
+            public Dimension getPreferredSize() {
+                Dimension d = super.getPreferredSize();
+                return new Dimension(d.width + 12, Math.max(d.height + 2, 20));
+            }
+        };
         lbl.setFont(new Font("Segoe UI", Font.BOLD, 12));
         lbl.setForeground(new Color(71, 85, 105));
         return lbl;
@@ -299,9 +321,6 @@ public final class UITheme {
         table.setDefaultRenderer(Object.class, cellRenderer);
     }
 
-    /**
-     * Crée une carte KPI sobre (fond blanc, bordure fine 1px, sans bande latérale colorée criarde).
-     */
     public static JPanel creerCarteKpi(String titre, JLabel valeurLabel, String sousTitre, Color couleurIndicateur) {
         JPanel card = new JPanel(new BorderLayout(0, 6));
         card.setBackground(CARD_BG);
@@ -317,7 +336,6 @@ public final class UITheme {
         lblTitre.setForeground(TEXT_MUTED);
         topRow.add(lblTitre, BorderLayout.WEST);
 
-        // Petit point discret d'état
         JPanel dot = new JPanel() {
             @Override
             protected void paintComponent(Graphics g) {
