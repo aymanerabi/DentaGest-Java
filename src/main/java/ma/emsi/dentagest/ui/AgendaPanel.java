@@ -120,13 +120,13 @@ public class AgendaPanel extends JPanel {
         add(northContainer, BorderLayout.NORTH);
 
         UITheme.styliserTable(tableRdv);
-        tableRdv.getColumnModel().getColumn(0).setMaxWidth(45);
+        configurerColonnesAgenda();
         JScrollPane scrollTable = new JScrollPane(tableRdv);
         scrollTable.setBorder(null);
 
         JPanel tableCard = UITheme.creerCarteSection(
                 "Créneaux planifiés",
-                "Agenda structuré par date et par praticien sans chevauchement horaire",
+                null,
                 scrollTable,
                 null
         );
@@ -140,7 +140,10 @@ public class AgendaPanel extends JPanel {
         add(split, BorderLayout.CENTER);
 
         cbDentisteAgenda.addActionListener(e -> rafraichirTableAgenda());
-        chkUniquementAujourdhui.addActionListener(e -> rafraichirTableAgenda());
+        chkUniquementAujourdhui.addActionListener(e -> {
+            appliquerColonnesAgenda();
+            rafraichirTableAgenda();
+        });
         cbFiltreStatut.addActionListener(e -> rafraichirTableAgenda());
         btnActualiser.addActionListener(e -> rechargerReferentielsEtAgenda());
 
@@ -153,6 +156,43 @@ public class AgendaPanel extends JPanel {
                         .ifPresent(this::chargerRdvDansFormulaire);
             }
         });
+    }
+
+    private final java.util.Map<String, javax.swing.table.TableColumn> colonnesAgenda = new java.util.LinkedHashMap<>();
+
+    private void configurerColonnesAgenda() {
+        var cm = tableRdv.getColumnModel();
+        for (int i = 0; i < cm.getColumnCount(); i++) {
+            var col = cm.getColumn(i);
+            colonnesAgenda.put(String.valueOf(col.getHeaderValue()), col);
+        }
+        tableRdv.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
+        appliquerColonnesAgenda();
+    }
+
+    /** ID et Durée masqués; Date masquée si RDV du jour; Statut à largeur fixe (pastilles jamais rognées). */
+    private void appliquerColonnesAgenda() {
+        if (colonnesAgenda.isEmpty()) return;
+        var cm = tableRdv.getColumnModel();
+        while (cm.getColumnCount() > 0) {
+            cm.removeColumn(cm.getColumn(0));
+        }
+        boolean masquerDate = chkUniquementAujourdhui.isSelected();
+        String[] ordre = {"Date", "Créneau", "Patient", "Praticien", "Motif", "Statut"};
+        int[] largeurs = {95, 130, 150, 120, 200, 125};
+        for (int i = 0; i < ordre.length; i++) {
+            if (masquerDate && "Date".equals(ordre[i])) continue;
+            var col = colonnesAgenda.get(ordre[i]);
+            col.setMinWidth(0);
+            col.setMaxWidth(Integer.MAX_VALUE);
+            col.setPreferredWidth(largeurs[i]);
+            col.setMinWidth(largeurs[i] - 15);
+            if ("Statut".equals(ordre[i])) {
+                col.setMinWidth(125);
+                col.setMaxWidth(135);
+            }
+            cm.addColumn(col);
+        }
     }
 
     private JPanel construireFormulaireRdv() {
@@ -196,7 +236,7 @@ public class AgendaPanel extends JPanel {
 
         return UITheme.creerCarteSection(
                 "Planification d'un rendez-vous",
-                "Vérification automatique de disponibilité du praticien",
+                null,
                 scrollFields,
                 btns
         );
@@ -288,11 +328,12 @@ public class AgendaPanel extends JPanel {
                         );
                     }
 
+                    appliquerColonnesAgenda();
                     tableModel.setRowCount(0);
                     for (RendezVous r : rdvsAffiches) {
                         LocalDate date = r.getDateHeureDebut().toLocalDate();
-                        String creneau = r.getDateHeureDebut().toLocalTime() + " - " + r.getDateHeureFin().toLocalTime();
-                        String patientStr = r.getPatient() != null ? r.getPatient().toString() : "Patient #" + r.getPatientId();
+                        String creneau = r.getDateHeureDebut().toLocalTime() + " – " + r.getDateHeureFin().toLocalTime();
+                        String patientStr = r.getPatient() != null ? r.getPatient().getNomComplet() : "Patient #" + r.getPatientId();
                         String dentisteStr = r.getDentiste() != null ? "Dr. " + r.getDentiste().getNomComplet() : "Dentiste #" + r.getDentisteId();
 
                         tableModel.addRow(new Object[]{

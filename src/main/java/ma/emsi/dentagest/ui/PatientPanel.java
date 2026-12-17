@@ -29,7 +29,7 @@ public class PatientPanel extends JPanel {
     private List<Patient> cachePatients = new ArrayList<>();
     private Integer patientSelectionneId = null;
 
-    private final JTextField txtRecherche = new JTextField(16);
+    private final RoundedTextField txtRecherche = new RoundedTextField(26);
     private final JComboBox<String> cbFiltreAssurance = new JComboBox<>(
             new String[]{"Toutes", "CNOPS", "CNSS", "AXA Assurance", "RMA Watanya", "Sanlam", "Aucune"});
     private final JComboBox<String> cbFiltreGroupeSanguin = new JComboBox<>(
@@ -83,7 +83,7 @@ public class PatientPanel extends JPanel {
         filterBar.setBackground(Color.WHITE);
         filterBar.setBorder(BorderFactory.createLineBorder(UITheme.BORDER_COLOR, 1));
 
-        txtRecherche.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Nom, CIN, dossier, téléphone...");
+        txtRecherche.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Nom, CIN, dossier, téléphone");
         txtRecherche.putClientProperty(FlatClientProperties.TEXT_FIELD_LEADING_ICON,
                 VectorIcons.of(VectorIcons.Type.SEARCH, 14, UITheme.TEXT_MUTED));
         txtRecherche.putClientProperty(FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, true);
@@ -105,13 +105,13 @@ public class PatientPanel extends JPanel {
 
         // Carte de gauche : Tableau des patients
         UITheme.styliserTable(tablePatients);
-        tablePatients.getColumnModel().getColumn(0).setMaxWidth(45);
+        configurerColonnesTable();
         JScrollPane scrollTable = new JScrollPane(tablePatients);
         scrollTable.setBorder(null);
 
         JPanel tableCard = UITheme.creerCarteSection(
                 "Répertoire des dossiers patients",
-                "Sélectionnez un patient pour consulter ou modifier son dossier médical",
+                null,
                 scrollTable,
                 null
         );
@@ -147,6 +147,23 @@ public class PatientPanel extends JPanel {
                         .ifPresent(this::remplirFormulaireDepuisPatient);
             }
         });
+    }
+
+    /**
+     * Masque les colonnes secondaires (ID, Naissance, Sexe, Sang) déjà visibles dans la fiche détaillée
+     * et répartit la largeur sur les colonnes à forte valeur. Les données restent dans le modèle.
+     */
+    private void configurerColonnesTable() {
+        for (String nom : new String[]{"ID", "Naissance (Âge)", "Sexe", "Sang"}) {
+            tablePatients.removeColumn(tablePatients.getColumn(nom));
+        }
+        tablePatients.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
+        int[] largeurs = {110, 190, 90, 110, 120, 150};
+        for (int i = 0; i < largeurs.length; i++) {
+            var col = tablePatients.getColumnModel().getColumn(i);
+            col.setPreferredWidth(largeurs[i]);
+            col.setMinWidth(largeurs[i] - 20);
+        }
     }
 
     private JPanel construireFormulairePatient() {
@@ -196,8 +213,8 @@ public class PatientPanel extends JPanel {
         scrollFields.setBorder(null);
 
         return UITheme.creerCarteSection(
-                "Fiche administrative et médicale",
-                "Les champs marqués d'un astérisque (*) sont obligatoires",
+                "Fiche patient",
+                null,
                 scrollFields,
                 actions
         );
