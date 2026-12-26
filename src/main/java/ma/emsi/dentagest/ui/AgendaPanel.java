@@ -10,22 +10,26 @@ import ma.emsi.dentagest.service.PatientService;
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
+import java.util.*;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Consumer;
 
 /**
- * Interface de planification et de suivi des rendez-vous séparée par l'agenda de chaque dentiste
- * ({@code Map<LocalDate, List<RendezVous>>}).
+ * Interface moderne de planification et de suivi des rendez-vous :
+ * - Barre d'outils unifiée avec sélecteur segmenté (Aujourd'hui / 7 jours / Tous) et recherche live
+ * - Tableau plein écran avec détection des chevauchements horaires réels
+ * - Tiroir contextuel permettant les transitions de statut en 1 clic et le passage direct en Consultation.
  */
 public class AgendaPanel extends JPanel {
 
-    private static final DateTimeFormatter FORMAT_DATE_HEURE = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
+    private static final DateTimeFormatter FMT_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final DateTimeFormatter FMT_TIME = DateTimeFormatter.ofPattern("HH:mm");
 
     private final AgendaService agendaService = new AgendaService();
     private final PatientService patientService = new PatientService();
@@ -33,15 +37,21 @@ public class AgendaPanel extends JPanel {
     private final Utilisateur utilisateurConnecte;
     private final Consumer<String> statusLogger;
     private final Runnable onDataChangedCallback;
+    private final Consumer<RendezVous> onStartConsultation;
 
-    private final JComboBox<Dentiste> cbDentisteAgenda = new JComboBox<>();
-    private final JCheckBox chkUniquementAujourdhui = new JCheckBox("Rendez-vous du jour uniquement (" + LocalDate.now() + ")", true);
+    private final JComboBox<Object> cbDentisteAgenda = new JComboBox<>();
+    private final SegmentedControl rangeSwitch = new SegmentedControl("Aujourd'hui", "7 jours", "Tous");
     private final JComboBox<String> cbFiltreStatut = new JComboBox<>(
-            new String[]{"Tous les statuts", "PLANIFIE", "CONFIRME", "EN_COURS", "TERMINE", "ANNULE"});
-    private final JLabel lblAlerteRdv = new JLabel("Vérification de l'agenda du jour...");
+            new String[]{"Tous statuts", "PLANIFIE", "CONFIRME", "EN_COURS", "TERMINE", "ANNULE"});
+    private final RoundedTextField txtRecherche = new RoundedTextField(18)
+            .withPlaceholder("Patient ou motif...")
+            .withLeadingIcon(VectorIcons.of(VectorIcons.Type.SEARCH, 14, Theme.TEXT_MUTED))
+            .withClearButton(true);
+
+    private final JLabel lblAgendaSummary = new JLabel("Chargement de l'agenda...");
 
     private final DefaultTableModel tableModel = new DefaultTableModel(
-            new String[]{"ID", "Date", "Créneau", "Durée", "Patient", "Praticien", "Motif", "Statut"}, 0) {
+            new String[]{"Date", "Horaire", "Patient", "Praticien", "Motif", "Statut"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -49,207 +59,497 @@ public class AgendaPanel extends JPanel {
     };
     private final JTable tableRdv = new JTable(tableModel);
 
-    private Integer rdvSelectionneId = null;
-    private final JComboBox<Patient> cbPatientForm = new JComboBox<>();
-    private final JComboBox<Dentiste> cbDentisteForm = new JComboBox<>();
-    private final JTextField txtDateRdv = new JTextField(LocalDate.now().toString());
-    private final JTextField txtHeureRdv = new JTextField("10:00");
-    private final JSpinner spDuree = new JSpinner(new SpinnerNumberModel(30, 15, 180, 15));
-    private final JTextField txtMotif = new JTextField();
-    private final JComboBox<StatutRendezVous> cbStatutForm = new JComboBox<>(StatutRendezVous.values());
-    private final JTextArea txtNotes = new JTextArea(3, 18);
+    private final RoundedPanel detailDrawer = new RoundedPanel(new BorderLayout(), Theme.RADIUS_LG, Theme.CARD_BG, Theme.BORDER_COLOR);
+    private final JPanel workspacePanel = new JPanel(new BorderLayout(16, 0));
 
+    private List<Dentiste> cacheDentistes = new ArrayList<>();
+    private List<Patient> cachePatients = new ArrayList<>();
     private List<RendezVous> rdvsAffiches = new ArrayList<>();
+    private RendezVous selectedRdv = null;
+    private boolean updatingControls = false;
 
     public AgendaPanel(AuthentificationService authService, Utilisateur utilisateurConnecte,
                        Consumer<String> statusLogger, Runnable onDataChangedCallback) {
+        this(authService, utilisateurConnecte, statusLogger, onDataChangedCallback, null);
+    }
+
+    public AgendaPanel(AuthentificationService authService, Utilisateur utilisateurConnecte,
+                       Consumer<String> statusLogger, Runnable onDataChangedCallback,
+                       Consumer<RendezVous> onStartConsultation) {
         this.authService = authService;
         this.utilisateurConnecte = utilisateurConnecte;
         this.statusLogger = statusLogger;
         this.onDataChangedCallback = onDataChangedCallback;
+        this.onStartConsultation = onStartConsultation;
 
-        setLayout(new BorderLayout(14, 14));
-        setBackground(UITheme.BG_LIGHT);
-        setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
+        setLayout(new BorderLayout(0, 14));
+        setBackground(Theme.BG_LIGHT);
+        setBorder(Theme.createPageBorder());
 
         initialiserComposants();
         rechargerReferentielsEtAgenda();
-        demarrerEcouteurNotificationsRdv();
     }
 
     private void initialiserComposants() {
-        JPanel northContainer = new JPanel(new BorderLayout(0, 10));
-        northContainer.setOpaque(false);
+        // 1. Barre d'outils unifiée
+        RoundedPanel toolbar = new RoundedPanel(new BorderLayout(12, 0), Theme.RADIUS_LG, Theme.CARD_BG, Theme.BORDER_COLOR);
+        toolbar.setBorder(BorderFactory.createEmptyBorder(10, 14, 10, 14));
 
-        // Bannière sobre d'information sur les prochains rendez-vous
-        JPanel alertBanner = new JPanel(new BorderLayout(12, 0));
-        alertBanner.setBackground(new Color(239, 246, 255));
-        alertBanner.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(191, 219, 254), 1),
-                BorderFactory.createEmptyBorder(9, 14, 9, 14)
-        ));
-        lblAlerteRdv.setIcon(VectorIcons.of(VectorIcons.Type.BELL, 15, UITheme.PRIMARY));
-        lblAlerteRdv.setIconTextGap(10);
-        lblAlerteRdv.setFont(UITheme.FONT_BOLD);
-        lblAlerteRdv.setForeground(UITheme.PRIMARY);
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        left.setOpaque(false);
 
-        JButton btnVerifierAlertes = UITheme.creerBouton("Planning du jour", UITheme.TEXT_MUTED);
-        btnVerifierAlertes.addActionListener(e -> afficherPopupRendezVousImminents());
-        alertBanner.add(lblAlerteRdv, BorderLayout.CENTER);
-        alertBanner.add(btnVerifierAlertes, BorderLayout.EAST);
+        cbDentisteAgenda.setPreferredSize(new Dimension(175, 36));
+        cbDentisteAgenda.setRenderer(Theme.createDentisteComboRenderer());
+        cbFiltreStatut.setPreferredSize(new Dimension(130, 36));
+        txtRecherche.setPreferredSize(new Dimension(195, 36));
 
-        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 10));
-        toolbar.setBackground(Color.WHITE);
-        toolbar.setBorder(BorderFactory.createLineBorder(UITheme.BORDER_COLOR, 1));
+        left.add(rangeSwitch);
+        left.add(cbDentisteAgenda);
+        left.add(cbFiltreStatut);
+        left.add(txtRecherche);
 
-        toolbar.add(UITheme.creerLabelChamp("Praticien"));
-        toolbar.add(cbDentisteAgenda);
+        RoundedButton btnNouveau = new RoundedButton("Nouveau RDV", VectorIcons.Type.PLUS, RoundedButton.Variant.PRIMARY)
+                .withCompactPadding(7, 15);
+        btnNouveau.addActionListener(e -> ouvrirDialogueRdv(null, null));
 
-        chkUniquementAujourdhui.setOpaque(false);
-        chkUniquementAujourdhui.setFont(UITheme.FONT_REGULAR);
-        toolbar.add(chkUniquementAujourdhui);
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        right.setOpaque(false);
+        right.add(btnNouveau);
 
-        toolbar.add(UITheme.creerLabelChamp("Statut"));
-        toolbar.add(cbFiltreStatut);
+        toolbar.add(left, BorderLayout.CENTER);
+        toolbar.add(right, BorderLayout.EAST);
+        add(toolbar, BorderLayout.NORTH);
 
-        JButton btnActualiser = UITheme.creerBoutonAvecIcone("Actualiser", VectorIcons.Type.REFRESH, UITheme.TEXT_MUTED);
-        toolbar.add(btnActualiser);
+        // 2. Tableau plein écran
+        Theme.styleTable(tableRdv);
+        tableRdv.setAutoResizeMode(JTable.AUTO_RESIZE_SUBSEQUENT_COLUMNS);
+        int[] prefs = {95, 118, 210, 130, 230, 128};
+        int[] mins = {88, 108, 170, 110, 160, 118};
+        for (int i = 0; i < prefs.length; i++) {
+            var col = tableRdv.getColumnModel().getColumn(i);
+            col.setPreferredWidth(prefs[i]);
+            col.setMinWidth(mins[i]);
+        }
 
-        northContainer.add(alertBanner, BorderLayout.NORTH);
-        northContainer.add(toolbar, BorderLayout.SOUTH);
-        add(northContainer, BorderLayout.NORTH);
+        lblAgendaSummary.setFont(Theme.FONT_META_SEMIBOLD);
+        lblAgendaSummary.setForeground(Theme.PRIMARY);
 
-        UITheme.styliserTable(tableRdv);
-        configurerColonnesAgenda();
-        JScrollPane scrollTable = new JScrollPane(tableRdv);
-        scrollTable.setBorder(null);
-
-        JPanel tableCard = UITheme.creerCarteSection(
-                "Créneaux planifiés",
-                null,
-                scrollTable,
+        RoundedPanel tableCard = Theme.createSectionCard(
+                "Planning des rendez-vous",
+                "Cliquez sur un créneau pour gérer son statut · Double-clic pour modifier",
+                lblAgendaSummary,
+                Theme.createScrollPane(tableRdv),
                 null
         );
 
-        JPanel formPanel = construireFormulaireRdv();
+        detailDrawer.setPreferredSize(new Dimension(360, 0));
+        detailDrawer.setVisible(false);
 
-        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, tableCard, formPanel);
-        split.setResizeWeight(0.65);
-        split.setBorder(null);
-        split.setOpaque(false);
-        add(split, BorderLayout.CENTER);
+        workspacePanel.setOpaque(false);
+        workspacePanel.add(tableCard, BorderLayout.CENTER);
+        workspacePanel.add(detailDrawer, BorderLayout.EAST);
+        add(workspacePanel, BorderLayout.CENTER);
 
-        cbDentisteAgenda.addActionListener(e -> rafraichirTableAgenda());
-        chkUniquementAujourdhui.addActionListener(e -> {
-            appliquerColonnesAgenda();
-            rafraichirTableAgenda();
+        // Événements
+        rangeSwitch.addSelectionListener(idx -> rafraichirTableAgenda());
+        cbDentisteAgenda.addActionListener(e -> {
+            if (!updatingControls) rafraichirTableAgenda();
         });
-        cbFiltreStatut.addActionListener(e -> rafraichirTableAgenda());
-        btnActualiser.addActionListener(e -> rechargerReferentielsEtAgenda());
+        cbFiltreStatut.addActionListener(e -> {
+            if (!updatingControls) rafraichirTableAgenda();
+        });
+        Theme.onTextChanged(txtRecherche, this::rafraichirTableAgenda);
 
         tableRdv.getSelectionModel().addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting() && tableRdv.getSelectedRow() >= 0) {
-                Integer id = (Integer) tableModel.getValueAt(tableRdv.getSelectedRow(), 0);
-                rdvsAffiches.stream()
-                        .filter(r -> r.getId().equals(id))
-                        .findFirst()
-                        .ifPresent(this::chargerRdvDansFormulaire);
+            if (!e.getValueIsAdjusting()) {
+                int row = tableRdv.getSelectedRow();
+                if (row >= 0 && row < rdvsAffiches.size()) {
+                    ouvrirTiroirRdv(rdvsAffiches.get(row));
+                }
+            }
+        });
+
+        tableRdv.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2 && tableRdv.getSelectedRow() >= 0) {
+                    int row = tableRdv.getSelectedRow();
+                    if (row < rdvsAffiches.size()) {
+                        ouvrirDialogueRdv(rdvsAffiches.get(row), null);
+                    }
+                }
             }
         });
     }
 
-    private final java.util.Map<String, javax.swing.table.TableColumn> colonnesAgenda = new java.util.LinkedHashMap<>();
-
-    private void configurerColonnesAgenda() {
-        var cm = tableRdv.getColumnModel();
-        for (int i = 0; i < cm.getColumnCount(); i++) {
-            var col = cm.getColumn(i);
-            colonnesAgenda.put(String.valueOf(col.getHeaderValue()), col);
-        }
-        tableRdv.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
-        appliquerColonnesAgenda();
+    /**
+     * Permet d'ouvrir directement la boîte de planification pré-remplie pour un patient donné.
+     */
+    public void ouvrirNouveauRdvPourPatient(Patient patient) {
+        cacheDentistes = authService.listerDentistes();
+        cachePatients = patientService.listerTousLesPatients();
+        ouvrirDialogueRdv(null, patient);
     }
 
-    /** ID et Durée masqués; Date masquée si RDV du jour; Statut à largeur fixe (pastilles jamais rognées). */
-    private void appliquerColonnesAgenda() {
-        if (colonnesAgenda.isEmpty()) return;
-        var cm = tableRdv.getColumnModel();
-        while (cm.getColumnCount() > 0) {
-            cm.removeColumn(cm.getColumn(0));
+    private void ouvrirTiroirRdv(RendezVous r) {
+        this.selectedRdv = r;
+        detailDrawer.removeAll();
+
+        JPanel content = new JPanel();
+        content.setOpaque(false);
+        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+        content.setBorder(BorderFactory.createEmptyBorder(16, 18, 16, 18));
+
+        // En-tête
+        JPanel top = new JPanel(new BorderLayout(10, 0));
+        top.setOpaque(false);
+        top.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        String patName = r.getPatient() != null ? r.getPatient().getNomComplet() : "Patient #" + r.getPatientId();
+        JPanel titleStack = new JPanel(new GridLayout(2, 1, 0, 2));
+        titleStack.setOpaque(false);
+        JLabel lblPat = new JLabel(patName);
+        lblPat.setFont(Theme.FONT_SECTION_TITLE.deriveFont(15.5f));
+        lblPat.setForeground(Theme.TEXT_DARK);
+        String timeStr = r.getDateHeureDebut() != null
+                ? r.getDateHeureDebut().toLocalDate().format(FMT_DATE) + " · "
+                + r.getDateHeureDebut().toLocalTime().format(FMT_TIME) + " – "
+                + r.getDateHeureFin().toLocalTime().format(FMT_TIME)
+                : "";
+        JLabel lblTime = new JLabel(timeStr + " (" + r.getDureeMinutes() + " min)");
+        lblTime.setFont(Theme.FONT_META);
+        lblTime.setForeground(Theme.TEXT_MUTED);
+        titleStack.add(lblPat);
+        titleStack.add(lblTime);
+
+        RoundedButton btnClose = new RoundedButton("", VectorIcons.Type.CLOSE, RoundedButton.Variant.GHOST)
+                .withCompactPadding(5, 7);
+        btnClose.addActionListener(e -> fermerTiroir());
+
+        top.add(new AvatarCircle(patName, 40), BorderLayout.WEST);
+        top.add(titleStack, BorderLayout.CENTER);
+        top.add(btnClose, BorderLayout.EAST);
+
+        content.add(top);
+        content.add(Box.createVerticalStrut(12));
+
+        // Badge statut actuel
+        JPanel statusLine = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        statusLine.setOpaque(false);
+        statusLine.setAlignmentX(Component.LEFT_ALIGNMENT);
+        PillBadge.Tone tone = switch (r.getStatut()) {
+            case CONFIRME, TERMINE -> PillBadge.Tone.SUCCESS;
+            case PLANIFIE, EN_COURS -> PillBadge.Tone.WARNING;
+            case ANNULE -> PillBadge.Tone.DANGER;
+        };
+        statusLine.add(new PillBadge(r.getStatut().getLibelle(), tone, true));
+        if (r.getDentiste() != null) {
+            statusLine.add(new PillBadge("Dr. " + r.getDentiste().getNomComplet(), PillBadge.Tone.PRIMARY));
         }
-        boolean masquerDate = chkUniquementAujourdhui.isSelected();
-        String[] ordre = {"Date", "Créneau", "Patient", "Praticien", "Motif", "Statut"};
-        int[] largeurs = {95, 130, 150, 120, 200, 125};
-        for (int i = 0; i < ordre.length; i++) {
-            if (masquerDate && "Date".equals(ordre[i])) continue;
-            var col = colonnesAgenda.get(ordre[i]);
-            col.setMinWidth(0);
-            col.setMaxWidth(Integer.MAX_VALUE);
-            col.setPreferredWidth(largeurs[i]);
-            col.setMinWidth(largeurs[i] - 15);
-            if ("Statut".equals(ordre[i])) {
-                col.setMinWidth(125);
-                col.setMaxWidth(135);
+        content.add(statusLine);
+        content.add(Box.createVerticalStrut(12));
+
+        // Alerte allergie réelle du patient si présente
+        if (r.getPatient() != null && hasAllergy(r.getPatient())) {
+            RoundedPanel alert = new RoundedPanel(new BorderLayout(8, 0), Theme.RADIUS_MD, Theme.DANGER_BG, Theme.DANGER_BORDER);
+            alert.setBorder(BorderFactory.createEmptyBorder(8, 11, 8, 11));
+            alert.setAlignmentX(Component.LEFT_ALIGNMENT);
+            alert.setMaximumSize(new Dimension(Integer.MAX_VALUE, 46));
+            JLabel lblA = new JLabel("Allergie patient : " + r.getPatient().getAllergies());
+            lblA.setFont(Theme.FONT_META_SEMIBOLD);
+            lblA.setForeground(Theme.DANGER);
+            lblA.setIcon(VectorIcons.of(VectorIcons.Type.ALERT, 14, Theme.DANGER));
+            lblA.setIconTextGap(7);
+            alert.add(lblA, BorderLayout.CENTER);
+            content.add(alert);
+            content.add(Box.createVerticalStrut(12));
+        }
+
+        // Détails
+        addInfoBlock(content, "Motif de la visite", r.getMotif());
+        if (r.getPatient() != null) {
+            addInfoBlock(content, "Téléphone patient", r.getPatient().getTelephone());
+        }
+        addInfoBlock(content, "Notes pratiques",
+                r.getNotes() != null && !r.getNotes().isBlank() ? r.getNotes() : "Aucune note particulière.");
+
+        content.add(Box.createVerticalStrut(14));
+
+        // Transitions de statut en 1 clic
+        JLabel lblWf = Theme.createFormLabel("Actions rapides sur le statut");
+        lblWf.setAlignmentX(Component.LEFT_ALIGNMENT);
+        content.add(lblWf);
+        content.add(Box.createVerticalStrut(8));
+
+        JPanel wfGrid = new JPanel(new GridLayout(2, 2, 8, 8));
+        wfGrid.setOpaque(false);
+        wfGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
+        wfGrid.setMaximumSize(new Dimension(Integer.MAX_VALUE, 76));
+
+        wfGrid.add(createStatusButton("Confirmer", StatutRendezVous.CONFIRME, r));
+        wfGrid.add(createStatusButton("En cours", StatutRendezVous.EN_COURS, r));
+        wfGrid.add(createStatusButton("Terminer", StatutRendezVous.TERMINE, r));
+        wfGrid.add(createStatusButton("Annuler", StatutRendezVous.ANNULE, r));
+        content.add(wfGrid);
+
+        // Passer directement en consultation (Dentiste / Admin)
+        if (onStartConsultation != null && authService.aAccesAuModule(utilisateurConnecte, "CONSULTATIONS")
+                && r.getStatut() != StatutRendezVous.ANNULE) {
+            content.add(Box.createVerticalStrut(12));
+            RoundedButton btnConsult = new RoundedButton("Ouvrir en consultation",
+                    VectorIcons.Type.CONSULTATION, RoundedButton.Variant.PRIMARY);
+            btnConsult.setAlignmentX(Component.LEFT_ALIGNMENT);
+            btnConsult.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+            btnConsult.addActionListener(e -> onStartConsultation.accept(r));
+            content.add(btnConsult);
+        }
+
+        content.add(Box.createVerticalGlue());
+
+        // Footer du tiroir : Modifier + Supprimer
+        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        footer.setOpaque(false);
+        footer.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER_COLOR),
+                BorderFactory.createEmptyBorder(10, 14, 10, 14)
+        ));
+
+        RoundedButton btnEdit = new RoundedButton("Modifier", VectorIcons.Type.EDIT, RoundedButton.Variant.SECONDARY)
+                .withFont(Theme.FONT_META_SEMIBOLD)
+                .withCompactPadding(6, 11);
+        btnEdit.addActionListener(e -> ouvrirDialogueRdv(r, null));
+
+        RoundedButton btnDel = new RoundedButton("Supprimer", VectorIcons.Type.TRASH, RoundedButton.Variant.DANGER)
+                .withFont(Theme.FONT_META_SEMIBOLD)
+                .withCompactPadding(6, 11);
+        btnDel.addActionListener(e -> supprimerRdv(r));
+
+        footer.add(btnEdit);
+        footer.add(btnDel);
+
+        detailDrawer.add(Theme.createScrollPane(content), BorderLayout.CENTER);
+        detailDrawer.add(footer, BorderLayout.SOUTH);
+        detailDrawer.setVisible(true);
+        workspacePanel.revalidate();
+        workspacePanel.repaint();
+    }
+
+    private RoundedButton createStatusButton(String label, StatutRendezVous target, RendezVous r) {
+        boolean isCurrent = r.getStatut() == target;
+        RoundedButton.Variant variant = target == StatutRendezVous.ANNULE
+                ? RoundedButton.Variant.DANGER
+                : (isCurrent ? RoundedButton.Variant.SOFT_PRIMARY : RoundedButton.Variant.SECONDARY);
+        RoundedButton btn = new RoundedButton(label, variant)
+                .withFont(Theme.FONT_META_SEMIBOLD)
+                .withCompactPadding(6, 8);
+        btn.setEnabled(!isCurrent);
+        btn.addActionListener(e -> {
+            try {
+                RendezVous updated = agendaService.changerStatut(r.getId(), target);
+                rafraichirTableAgenda(updated.getId());
+                if (statusLogger != null) {
+                    statusLogger.accept("Statut du rendez-vous passé à : " + target.getLibelle());
+                }
+                if (onDataChangedCallback != null) onDataChangedCallback.run();
+            } catch (ValidationException ex) {
+                JOptionPane.showMessageDialog(this, ex.getMessage(), "Erreur", JOptionPane.ERROR_MESSAGE);
             }
-            cm.addColumn(col);
-        }
+        });
+        return btn;
     }
 
-    private JPanel construireFormulaireRdv() {
-        JPanel fields = new JPanel(new GridBagLayout());
-        fields.setBackground(Color.WHITE);
-        fields.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(5, 5, 5, 5);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.weightx = 1.0;
+    private void addInfoBlock(JPanel parent, String label, String value) {
+        JPanel block = new JPanel(new BorderLayout(0, 3));
+        block.setOpaque(false);
+        block.setAlignmentX(Component.LEFT_ALIGNMENT);
+        block.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.TABLE_GRID),
+                BorderFactory.createEmptyBorder(7, 0, 7, 0)
+        ));
+        block.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
 
-        txtDateRdv.setBorder(UITheme.bordureChampNormal());
-        txtHeureRdv.setBorder(UITheme.bordureChampNormal());
-        txtMotif.setBorder(UITheme.bordureChampNormal());
+        JLabel k = new JLabel(label);
+        k.setFont(Theme.FONT_SMALL_MEDIUM);
+        k.setForeground(Theme.TEXT_MUTED);
+        JLabel v = new JLabel("<html>" + (value != null ? value : "") + "</html>");
+        v.setFont(Theme.FONT_UI_MEDIUM);
+        v.setForeground(Theme.TEXT_DARK);
+        block.add(k, BorderLayout.NORTH);
+        block.add(v, BorderLayout.CENTER);
+        parent.add(block);
+    }
+
+    private void fermerTiroir() {
+        selectedRdv = null;
+        tableRdv.clearSelection();
+        detailDrawer.setVisible(false);
+        workspacePanel.revalidate();
+        workspacePanel.repaint();
+    }
+
+    private void ouvrirDialogueRdv(RendezVous existant, Patient preselectedPatient) {
+        boolean isEdit = existant != null;
+        ModernDialog dlg = new ModernDialog(
+                this,
+                isEdit ? "Modifier le rendez-vous" : "Planifier un rendez-vous",
+                "Contrôle automatique des chevauchements horaires sur l'agenda du praticien.",
+                600, 540
+        );
+
+        JPanel form = new JPanel(new GridBagLayout());
+        form.setBackground(Color.WHITE);
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+
+        JComboBox<Patient> cbPat = new JComboBox<>(cachePatients.toArray(new Patient[0]));
+        cbPat.setRenderer(Theme.createPatientComboRenderer());
+        JComboBox<Dentiste> cbDent = new JComboBox<>(cacheDentistes.toArray(new Dentiste[0]));
+        cbDent.setRenderer(Theme.createDentisteComboRenderer());
+
+        if (isEdit && existant.getPatient() != null) {
+            cbPat.setSelectedItem(existant.getPatient());
+        } else if (preselectedPatient != null) {
+            cbPat.setSelectedItem(preselectedPatient);
+        }
+
+        if (isEdit && existant.getDentiste() != null) {
+            cbDent.setSelectedItem(existant.getDentiste());
+        } else if (utilisateurConnecte instanceof Dentiste d) {
+            cbDent.setSelectedItem(d);
+        }
+
+        RoundedTextField txtDate = new RoundedTextField(
+                isEdit && existant.getDateHeureDebut() != null
+                        ? existant.getDateHeureDebut().toLocalDate().toString()
+                        : LocalDate.now().toString()).withPlaceholder("AAAA-MM-JJ");
+        RoundedTextField txtHeure = new RoundedTextField(
+                isEdit && existant.getDateHeureDebut() != null
+                        ? existant.getDateHeureDebut().toLocalTime().format(FMT_TIME)
+                        : "11:30").withPlaceholder("HH:MM");
+        JSpinner spDuree = new JSpinner(new SpinnerNumberModel(
+                isEdit ? existant.getDureeMinutes() : 30, 15, 240, 15));
+        JComboBox<StatutRendezVous> cbStatut = new JComboBox<>(StatutRendezVous.values());
+        cbStatut.setSelectedItem(isEdit ? existant.getStatut() : StatutRendezVous.PLANIFIE);
+
+        RoundedTextField txtMotif = new RoundedTextField(isEdit ? existant.getMotif() : "")
+                .withPlaceholder("Ex : Détartrage, bilan clinique, soin composite...");
+        JTextArea txtNotes = Theme.createTextArea(3, 20);
+        if (isEdit && existant.getNotes() != null) txtNotes.setText(existant.getNotes());
 
         int r = 0;
-        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Patient"), cbPatientForm);
-        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Dentiste"), cbDentisteForm);
-        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Date (AAAA-MM-JJ)"), txtDateRdv);
-        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Heure (HH:MM)"), txtHeureRdv);
-        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Durée (minutes)"), spDuree);
-        ajouterLigne(fields, gbc, r++, UITheme.creerLabelObligatoire("Motif"), txtMotif);
-        ajouterLigne(fields, gbc, r++, UITheme.creerLabelChamp("Statut"), cbStatutForm);
-        ajouterLigne(fields, gbc, r, UITheme.creerLabelChamp("Notes"), new JScrollPane(txtNotes));
+        addPair(form, gbc, r++, "Patient *", cbPat, "Chirurgien-dentiste *", cbDent);
+        addPair(form, gbc, r++, "Date (AAAA-MM-JJ) *", txtDate, "Heure début (HH:MM) *", txtHeure);
+        addPair(form, gbc, r++, "Durée (minutes) *", spDuree, "Statut", cbStatut);
 
-        JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        JButton btnNouveau = UITheme.creerBouton("Nouveau", UITheme.TEXT_MUTED);
-        JButton btnAnnulerRdv = UITheme.creerBouton("Annuler RDV", UITheme.DANGER);
-        JButton btnPlanifier = UITheme.creerBoutonAvecIcone("Enregistrer", VectorIcons.Type.CHECK, UITheme.PRIMARY);
+        // Motif pleine largeur
+        gbc.gridx = 0;
+        gbc.gridwidth = 2;
+        gbc.weightx = 1.0;
+        gbc.gridy = r * 2;
+        gbc.insets = new Insets(6, 6, 2, 6);
+        form.add(Theme.createFormLabel("Motif de consultation *"), gbc);
 
-        btnNouveau.addActionListener(e -> reinitialiserFormulaire());
-        btnPlanifier.addActionListener(e -> enregistrerRendezVous());
-        btnAnnulerRdv.addActionListener(e -> annulerRendezVousSelectionne());
+        gbc.gridy = r * 2 + 1;
+        gbc.insets = new Insets(0, 6, 6, 6);
+        txtMotif.setPreferredSize(new Dimension(480, 36));
+        form.add(txtMotif, gbc);
+        r++;
 
-        btns.add(btnNouveau);
-        btns.add(btnAnnulerRdv);
-        btns.add(btnPlanifier);
+        // Notes pleine largeur
+        gbc.gridy = r * 2;
+        gbc.insets = new Insets(6, 6, 2, 6);
+        form.add(Theme.createFormLabel("Notes cliniques / précautions"), gbc);
 
-        JScrollPane scrollFields = new JScrollPane(fields);
-        scrollFields.setBorder(null);
+        gbc.gridy = r * 2 + 1;
+        gbc.insets = new Insets(0, 6, 4, 6);
+        form.add(Theme.wrapTextArea(txtNotes), gbc);
 
-        return UITheme.creerCarteSection(
-                "Planification d'un rendez-vous",
-                null,
-                scrollFields,
-                btns
-        );
+        dlg.setBody(form);
+
+        RoundedButton btnCancel = new RoundedButton("Annuler", RoundedButton.Variant.SECONDARY);
+        btnCancel.addActionListener(e -> dlg.dispose());
+
+        RoundedButton btnSave = new RoundedButton(isEdit ? "Enregistrer" : "Planifier le rendez-vous",
+                VectorIcons.Type.CHECK, RoundedButton.Variant.PRIMARY);
+        btnSave.addActionListener(e -> {
+            dlg.clearError();
+            Patient p = (Patient) cbPat.getSelectedItem();
+            Dentiste d = (Dentiste) cbDent.getSelectedItem();
+
+            LocalDate date;
+            LocalTime heure;
+            try {
+                date = LocalDate.parse(txtDate.getText().trim());
+                heure = LocalTime.parse(txtHeure.getText().trim());
+            } catch (Exception ex) {
+                dlg.showError("Format de date (AAAA-MM-JJ) ou d'heure (HH:MM) invalide.");
+                return;
+            }
+
+            RendezVous rdv = new RendezVous(
+                    isEdit ? existant.getId() : null,
+                    p != null ? p.getId() : null,
+                    d != null ? d.getId() : null,
+                    LocalDateTime.of(date, heure),
+                    (Integer) spDuree.getValue(),
+                    txtMotif.getText().trim(),
+                    (StatutRendezVous) cbStatut.getSelectedItem(),
+                    txtNotes.getText().trim()
+            );
+            rdv.setPatient(p);
+            rdv.setDentiste(d);
+
+            try {
+                RendezVous saved = isEdit
+                        ? agendaService.modifierRendezVous(rdv)
+                        : agendaService.planifierRendezVous(rdv);
+                dlg.dispose();
+                rafraichirTableAgenda(saved.getId());
+                if (statusLogger != null) {
+                    statusLogger.accept((isEdit ? "Rendez-vous modifié : " : "Rendez-vous planifié : ")
+                            + saved.getDateHeureDebut().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")));
+                }
+                if (onDataChangedCallback != null) onDataChangedCallback.run();
+            } catch (RendezVousChevauchementException | ValidationException ex) {
+                dlg.showError(ex.getMessage());
+            }
+        });
+
+        dlg.addFooterButton(btnCancel);
+        dlg.addFooterButton(btnSave);
+        dlg.setVisible(true);
     }
 
-    private void ajouterLigne(JPanel p, GridBagConstraints gbc, int row, JComponent lbl, JComponent comp) {
+    private void addPair(JPanel form, GridBagConstraints gbc, int logicalRow,
+                         String l1, JComponent c1, String l2, JComponent c2) {
+        gbc.gridwidth = 1;
+        gbc.weightx = 0.5;
+        gbc.gridy = logicalRow * 2;
+        gbc.insets = new Insets(6, 6, 2, 6);
         gbc.gridx = 0;
-        gbc.gridy = row;
-        gbc.weightx = 0.38;
-        p.add(lbl, gbc);
+        form.add(Theme.createFormLabel(l1), gbc);
         gbc.gridx = 1;
-        gbc.weightx = 0.62;
-        p.add(comp, gbc);
+        form.add(Theme.createFormLabel(l2), gbc);
+
+        gbc.gridy = logicalRow * 2 + 1;
+        gbc.insets = new Insets(0, 6, 6, 6);
+        c1.setPreferredSize(new Dimension(220, 36));
+        c2.setPreferredSize(new Dimension(220, 36));
+        gbc.gridx = 0;
+        form.add(c1, gbc);
+        gbc.gridx = 1;
+        form.add(c2, gbc);
+    }
+
+    private void supprimerRdv(RendezVous r) {
+        int confirm = JOptionPane.showConfirmDialog(this,
+                "Supprimer définitivement ce rendez-vous de l'agenda ?",
+                "Confirmation", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (confirm != JOptionPane.YES_OPTION) return;
+        agendaService.supprimerRendezVous(r.getId());
+        fermerTiroir();
+        rafraichirTableAgenda();
+        if (onDataChangedCallback != null) onDataChangedCallback.run();
     }
 
     public final void rechargerReferentielsEtAgenda() {
@@ -268,27 +568,22 @@ public class AgendaPanel extends JPanel {
             protected void done() {
                 try {
                     get();
-                    Dentiste dentisteActuel = (Dentiste) cbDentisteAgenda.getSelectedItem();
+                    cacheDentistes = dentistes;
+                    cachePatients = patients;
+                    updatingControls = true;
+                    Object prev = cbDentisteAgenda.getSelectedItem();
                     cbDentisteAgenda.removeAllItems();
-                    cbDentisteForm.removeAllItems();
+                    cbDentisteAgenda.addItem("Tous les praticiens");
                     for (Dentiste d : dentistes) {
                         cbDentisteAgenda.addItem(d);
-                        cbDentisteForm.addItem(d);
                     }
-                    if (utilisateurConnecte instanceof Dentiste dConnecte) {
+                    if (prev != null) {
+                        cbDentisteAgenda.setSelectedItem(prev);
+                    } else if (utilisateurConnecte instanceof Dentiste dConnecte) {
                         cbDentisteAgenda.setSelectedItem(dConnecte);
-                        cbDentisteForm.setSelectedItem(dConnecte);
-                    } else if (dentisteActuel != null) {
-                        cbDentisteAgenda.setSelectedItem(dentisteActuel);
                     }
-
-                    cbPatientForm.removeAllItems();
-                    for (Patient p : patients) {
-                        cbPatientForm.addItem(p);
-                    }
-
+                    updatingControls = false;
                     rafraichirTableAgenda();
-                    mettreAJourBanniereNotifications();
                 } catch (Exception ignored) {
                 }
             }
@@ -297,57 +592,81 @@ public class AgendaPanel extends JPanel {
     }
 
     private void rafraichirTableAgenda() {
-        Dentiste dentiste = (Dentiste) cbDentisteAgenda.getSelectedItem();
-        if (dentiste == null) return;
+        rafraichirTableAgenda(selectedRdv != null ? selectedRdv.getId() : null);
+    }
 
-        SwingWorker<Map<LocalDate, List<RendezVous>>, Void> worker = new SwingWorker<>() {
+    private void rafraichirTableAgenda(Integer selectIdAfter) {
+        Object selDent = cbDentisteAgenda.getSelectedItem();
+        Integer dentisteId = selDent instanceof Dentiste d ? d.getId() : null;
+        int range = rangeSwitch.getSelectedIndex();
+        String statutFiltre = (String) cbFiltreStatut.getSelectedItem();
+        String search = txtRecherche.getText();
+
+        SwingWorker<List<RendezVous>, Void> worker = new SwingWorker<>() {
             @Override
-            protected Map<LocalDate, List<RendezVous>> doInBackground() {
-                return agendaService.construireAgendaDentiste(dentiste.getId());
+            protected List<RendezVous> doInBackground() {
+                Map<LocalDate, List<RendezVous>> agendaMap = agendaService.construireAgendaDentiste(dentisteId);
+                List<RendezVous> list = new ArrayList<>();
+                LocalDate today = LocalDate.now();
+                if (range == 0) {
+                    list.addAll(agendaMap.getOrDefault(today, List.of()));
+                } else if (range == 1) {
+                    LocalDate end = today.plusDays(7);
+                    agendaMap.forEach((d, rdvs) -> {
+                        if (!d.isBefore(today) && !d.isAfter(end)) {
+                            list.addAll(rdvs);
+                        }
+                    });
+                } else {
+                    agendaMap.values().forEach(list::addAll);
+                }
+
+                StatutRendezVous st = null;
+                if (statutFiltre != null && !"Tous statuts".equals(statutFiltre)) {
+                    st = StatutRendezVous.valueOf(statutFiltre);
+                }
+                return agendaService.filtrerEtTrier(
+                        list,
+                        AgendaService.predicatParStatut(st).and(AgendaService.predicatRecherche(search)),
+                        AgendaService.COMPARATEUR_CHRONOLOGIQUE
+                );
             }
 
             @Override
             protected void done() {
                 try {
-                    Map<LocalDate, List<RendezVous>> agendaMap = get();
-                    rdvsAffiches = new ArrayList<>();
-
-                    if (chkUniquementAujourdhui.isSelected()) {
-                        rdvsAffiches.addAll(agendaMap.getOrDefault(LocalDate.now(), List.of()));
-                    } else {
-                        agendaMap.values().forEach(rdvsAffiches::addAll);
-                    }
-
-                    String statutFiltre = (String) cbFiltreStatut.getSelectedItem();
-                    if (statutFiltre != null && !"Tous les statuts".equals(statutFiltre)) {
-                        StatutRendezVous st = StatutRendezVous.valueOf(statutFiltre);
-                        rdvsAffiches = agendaService.filtrerEtTrier(
-                                rdvsAffiches,
-                                AgendaService.predicatParStatut(st),
-                                AgendaService.COMPARATEUR_CHRONOLOGIQUE
-                        );
-                    }
-
-                    appliquerColonnesAgenda();
+                    rdvsAffiches = get();
                     tableModel.setRowCount(0);
                     for (RendezVous r : rdvsAffiches) {
-                        LocalDate date = r.getDateHeureDebut().toLocalDate();
-                        String creneau = r.getDateHeureDebut().toLocalTime() + " – " + r.getDateHeureFin().toLocalTime();
-                        String patientStr = r.getPatient() != null ? r.getPatient().getNomComplet() : "Patient #" + r.getPatientId();
-                        String dentisteStr = r.getDentiste() != null ? "Dr. " + r.getDentiste().getNomComplet() : "Dentiste #" + r.getDentisteId();
+                        String dateStr = r.getDateHeureDebut() != null ? r.getDateHeureDebut().toLocalDate().format(FMT_DATE) : "";
+                        String horaire = r.getDateHeureDebut() != null
+                                ? r.getDateHeureDebut().toLocalTime().format(FMT_TIME) + " – "
+                                + r.getDateHeureFin().toLocalTime().format(FMT_TIME)
+                                : "";
+                        String pat = r.getPatient() != null ? r.getPatient().getNomComplet() : "Patient #" + r.getPatientId();
+                        String patSub = r.getPatient() != null ? r.getPatient().getTelephone() : "";
+                        String dent = r.getDentiste() != null ? "Dr. " + r.getDentiste().getNomComplet() : "Dentiste #" + r.getDentisteId();
 
                         tableModel.addRow(new Object[]{
-                                r.getId(),
-                                date,
-                                creneau,
-                                r.getDureeMinutes() + " min",
-                                patientStr,
-                                dentisteStr,
+                                dateStr,
+                                horaire,
+                                new StatusBadgeRenderer.AvatarCell(pat, patSub),
+                                dent,
                                 r.getMotif(),
                                 r.getStatut().getLibelle()
                         });
                     }
-                    mettreAJourBanniereNotifications();
+
+                    mettreAJourResume();
+                    if (selectIdAfter != null) {
+                        for (int i = 0; i < rdvsAffiches.size(); i++) {
+                            if (Objects.equals(rdvsAffiches.get(i).getId(), selectIdAfter)) {
+                                tableRdv.setRowSelectionInterval(i, i);
+                                ouvrirTiroirRdv(rdvsAffiches.get(i));
+                                break;
+                            }
+                        }
+                    }
                 } catch (Exception ex) {
                     if (statusLogger != null) {
                         statusLogger.accept("Erreur chargement agenda : " + ex.getMessage());
@@ -358,143 +677,32 @@ public class AgendaPanel extends JPanel {
         worker.execute();
     }
 
-    private void enregistrerRendezVous() {
-        Patient patient = (Patient) cbPatientForm.getSelectedItem();
-        Dentiste dentiste = (Dentiste) cbDentisteForm.getSelectedItem();
-
-        LocalDate date;
-        LocalTime heure;
-        try {
-            date = LocalDate.parse(txtDateRdv.getText().trim());
-            heure = LocalTime.parse(txtHeureRdv.getText().trim());
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this,
-                    "Format de date (AAAA-MM-JJ) ou d'heure (HH:MM) invalide.",
-                    "Format invalide", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
-        RendezVous rdv = new RendezVous(
-                rdvSelectionneId,
-                patient != null ? patient.getId() : null,
-                dentiste != null ? dentiste.getId() : null,
-                LocalDateTime.of(date, heure),
-                (Integer) spDuree.getValue(),
-                txtMotif.getText().trim(),
-                (StatutRendezVous) cbStatutForm.getSelectedItem(),
-                txtNotes.getText().trim()
-        );
-        rdv.setPatient(patient);
-        rdv.setDentiste(dentiste);
-
-        try {
-            if (rdvSelectionneId == null) {
-                agendaService.planifierRendezVous(rdv);
-                JOptionPane.showMessageDialog(this,
-                        "Rendez-vous planifié pour le " + rdv.getDateHeureDebut().format(FORMAT_DATE_HEURE),
-                        "Rendez-vous enregistré", JOptionPane.INFORMATION_MESSAGE);
-            } else {
-                agendaService.modifierRendezVous(rdv);
-                JOptionPane.showMessageDialog(this,
-                        "Le rendez-vous a été mis à jour.",
-                        "Modification enregistrée", JOptionPane.INFORMATION_MESSAGE);
-            }
-            reinitialiserFormulaire();
-            rafraichirTableAgenda();
-            if (onDataChangedCallback != null) onDataChangedCallback.run();
-        } catch (RendezVousChevauchementException ex) {
-            JOptionPane.showMessageDialog(this,
-                    ex.getMessage(),
-                    "Chevauchement d'agenda détecté", JOptionPane.ERROR_MESSAGE);
-        } catch (ValidationException ex) {
-            JOptionPane.showMessageDialog(this,
-                    ex.getMessage(),
-                    "Données incomplètes", JOptionPane.WARNING_MESSAGE);
-        }
-    }
-
-    private void annulerRendezVousSelectionne() {
-        if (rdvSelectionneId == null) {
-            JOptionPane.showMessageDialog(this, "Veuillez sélectionner un rendez-vous dans la liste.",
-                    "Aucune sélection", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-        try {
-            agendaService.changerStatut(rdvSelectionneId, StatutRendezVous.ANNULE);
-            rafraichirTableAgenda();
-            if (onDataChangedCallback != null) onDataChangedCallback.run();
-        } catch (ValidationException ex) {
-            JOptionPane.showMessageDialog(this, ex.getMessage(), "Erreur", JOptionPane.ERROR_MESSAGE);
-        }
-    }
-
-    private void chargerRdvDansFormulaire(RendezVous r) {
-        rdvSelectionneId = r.getId();
-        if (r.getPatient() != null) cbPatientForm.setSelectedItem(r.getPatient());
-        if (r.getDentiste() != null) cbDentisteForm.setSelectedItem(r.getDentiste());
-        if (r.getDateHeureDebut() != null) {
-            txtDateRdv.setText(r.getDateHeureDebut().toLocalDate().toString());
-            txtHeureRdv.setText(r.getDateHeureDebut().toLocalTime().toString());
-        }
-        spDuree.setValue(r.getDureeMinutes());
-        txtMotif.setText(r.getMotif());
-        cbStatutForm.setSelectedItem(r.getStatut());
-        txtNotes.setText(r.getNotes() != null ? r.getNotes() : "");
-    }
-
-    private void reinitialiserFormulaire() {
-        rdvSelectionneId = null;
-        tableRdv.clearSelection();
-        txtDateRdv.setText(LocalDate.now().toString());
-        txtHeureRdv.setText("10:00");
-        spDuree.setValue(30);
-        txtMotif.setText("");
-        cbStatutForm.setSelectedItem(StatutRendezVous.PLANIFIE);
-        txtNotes.setText("");
-    }
-
-    private void demarrerEcouteurNotificationsRdv() {
-        Timer timerNotifications = new Timer(60_000, e -> mettreAJourBanniereNotifications());
-        timerNotifications.setInitialDelay(1000);
-        timerNotifications.start();
-    }
-
-    private void mettreAJourBanniereNotifications() {
-        Dentiste d = (Dentiste) cbDentisteAgenda.getSelectedItem();
-        Integer dId = d != null ? d.getId() : null;
-        List<RendezVous> rdvsJour = agendaService.obtenirRendezVousDuJour(dId).stream()
-                .filter(r -> r.getStatut() == StatutRendezVous.PLANIFIE || r.getStatut() == StatutRendezVous.CONFIRME)
-                .toList();
-
-        if (rdvsJour.isEmpty()) {
-            lblAlerteRdv.setText("Aucun rendez-vous en attente aujourd'hui pour ce praticien.");
+    private void mettreAJourResume() {
+        long actifs = rdvsAffiches.stream()
+                .filter(r -> r.getStatut() == StatutRendezVous.PLANIFIE
+                        || r.getStatut() == StatutRendezVous.CONFIRME
+                        || r.getStatut() == StatutRendezVous.EN_COURS)
+                .count();
+        if (rdvsAffiches.isEmpty()) {
+            lblAgendaSummary.setText("Aucun rendez-vous sur cette période");
         } else {
-            RendezVous prochain = rdvsJour.get(0);
-            String nomPat = prochain.getPatient() != null ? prochain.getPatient().getNomComplet() : "Patient";
-            lblAlerteRdv.setText(String.format(
-                    "%d rendez-vous prévu(s) aujourd'hui  —  Prochain : %s à %s (%s)",
-                    rdvsJour.size(),
-                    nomPat,
-                    prochain.getDateHeureDebut().toLocalTime(),
-                    prochain.getMotif()
-            ));
+            RendezVous next = rdvsAffiches.stream()
+                    .filter(r -> r.getStatut() == StatutRendezVous.PLANIFIE || r.getStatut() == StatutRendezVous.CONFIRME)
+                    .findFirst()
+                    .orElse(null);
+            if (next != null) {
+                String pat = next.getPatient() != null ? next.getPatient().getNomComplet() : "Patient";
+                lblAgendaSummary.setText(actifs + " actif(s) · Prochain : " + pat
+                        + " à " + next.getDateHeureDebut().toLocalTime().format(FMT_TIME));
+            } else {
+                lblAgendaSummary.setText(rdvsAffiches.size() + " rendez-vous affiché(s)");
+            }
         }
     }
 
-    private void afficherPopupRendezVousImminents() {
-        List<RendezVous> rdvsJour = agendaService.obtenirRendezVousDuJour(null);
-        StringBuilder sb = new StringBuilder("Rendez-vous programmés aujourd'hui (" + LocalDate.now() + ") :\n\n");
-        for (RendezVous r : rdvsJour) {
-            if (r.getStatut() == StatutRendezVous.ANNULE) continue;
-            sb.append("• ")
-                    .append(r.getDateHeureDebut().toLocalTime())
-                    .append(" — ")
-                    .append(r.getPatient() != null ? r.getPatient().getNomComplet() : "Patient")
-                    .append(" avec ")
-                    .append(r.getDentiste() != null ? r.getDentiste().toString() : "Dentiste")
-                    .append(" [").append(r.getStatut().getLibelle()).append("]\n");
-        }
-        JOptionPane.showMessageDialog(this, sb.toString(),
-                "Planning du jour", JOptionPane.INFORMATION_MESSAGE);
+    private static boolean hasAllergy(Patient p) {
+        if (p == null || p.getAllergies() == null) return false;
+        String s = p.getAllergies().trim().toLowerCase();
+        return !s.isEmpty() && !s.equals("aucune") && !s.equals("aucun") && !s.equals("ras") && !s.equals("-");
     }
 }

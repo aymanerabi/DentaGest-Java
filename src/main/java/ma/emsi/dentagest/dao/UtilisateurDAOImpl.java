@@ -8,13 +8,11 @@ import java.math.BigDecimal;
 import java.sql.*;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
 /**
  * Implémentation JDBC pure de {@link UtilisateurDAO}.
- * Utilise exclusivement {@link PreparedStatement} pour prévenir les injections SQL.
  */
 public class UtilisateurDAOImpl implements UtilisateurDAO {
 
@@ -25,7 +23,7 @@ public class UtilisateurDAOImpl implements UtilisateurDAO {
             """;
 
     private static final String SQL_SELECT_BY_ID = "SELECT * FROM utilisateur WHERE id = ?";
-    private static final String SQL_SELECT_BY_USERNAME = "SELECT * FROM utilisateur WHERE username = ?";
+    private static final String SQL_SELECT_BY_USERNAME = "SELECT * FROM utilisateur WHERE LOWER(username) = LOWER(?)";
     private static final String SQL_SELECT_ALL = "SELECT * FROM utilisateur ORDER BY nom, prenom";
     private static final String SQL_SELECT_DENTISTES = "SELECT * FROM utilisateur WHERE role = 'DENTISTE' AND actif = TRUE ORDER BY nom, prenom";
 
@@ -40,14 +38,6 @@ public class UtilisateurDAOImpl implements UtilisateurDAO {
 
     @Override
     public Utilisateur create(Utilisateur entity) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            if (entity.getId() == null) {
-                entity.setId(InMemoryDataStore.nextUtilisateurId());
-            }
-            InMemoryDataStore.utilisateurs().put(entity.getId(), entity);
-            return entity;
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_INSERT, Statement.RETURN_GENERATED_KEYS)) {
 
@@ -63,6 +53,9 @@ public class UtilisateurDAOImpl implements UtilisateurDAO {
             }
             return entity;
         } catch (SQLException e) {
+            if (e.getSQLState() != null && e.getSQLState().startsWith("23")) {
+                throw new DataAccessException("Un compte existe déjà avec ce CIN, cet email ou cet identifiant.", e);
+            }
             throw new DataAccessException("Erreur lors de la création de l'utilisateur : " + e.getMessage(), e);
         }
     }
@@ -70,10 +63,6 @@ public class UtilisateurDAOImpl implements UtilisateurDAO {
     @Override
     public Optional<Utilisateur> findById(Integer id) {
         if (id == null) return Optional.empty();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return Optional.ofNullable(InMemoryDataStore.utilisateurs().get(id));
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_ID)) {
             ps.setInt(1, id);
@@ -91,12 +80,6 @@ public class UtilisateurDAOImpl implements UtilisateurDAO {
     @Override
     public Optional<Utilisateur> findByUsername(String username) {
         if (username == null || username.isBlank()) return Optional.empty();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.utilisateurs().values().stream()
-                    .filter(u -> u.getUsername() != null && u.getUsername().equalsIgnoreCase(username.trim()))
-                    .findFirst();
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_USERNAME)) {
             ps.setString(1, username.trim());
@@ -113,12 +96,6 @@ public class UtilisateurDAOImpl implements UtilisateurDAO {
 
     @Override
     public List<Utilisateur> findAll() {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.utilisateurs().values().stream()
-                    .sorted(Comparator.comparing(Personne::getNom, Comparator.nullsLast(String::compareToIgnoreCase)))
-                    .toList();
-        }
-
         List<Utilisateur> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL);
@@ -134,14 +111,6 @@ public class UtilisateurDAOImpl implements UtilisateurDAO {
 
     @Override
     public List<Dentiste> findAllDentistes() {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.utilisateurs().values().stream()
-                    .filter(u -> u instanceof Dentiste && u.isActif())
-                    .map(u -> (Dentiste) u)
-                    .sorted(Comparator.comparing(Personne::getNom, Comparator.nullsLast(String::compareToIgnoreCase)))
-                    .toList();
-        }
-
         List<Dentiste> dentistes = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_DENTISTES);
@@ -160,11 +129,6 @@ public class UtilisateurDAOImpl implements UtilisateurDAO {
 
     @Override
     public Utilisateur update(Utilisateur entity) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            InMemoryDataStore.utilisateurs().put(entity.getId(), entity);
-            return entity;
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_UPDATE)) {
             remplirParametres(ps, entity);
@@ -178,25 +142,31 @@ public class UtilisateurDAOImpl implements UtilisateurDAO {
 
     @Override
     public boolean delete(Integer id) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.utilisateurs().remove(id) != null;
-        }
-
+        if (id == null) return false;
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_DELETE)) {
             ps.setInt(1, id);
             return ps.executeUpdate() > 0;
         } catch (SQLException e) {
+            if (e.getSQLState() != null && e.getSQLState().startsWith("23")) {
+                throw new DataAccessException(
+                        "Impossible de supprimer ce compte car il est lié à des rendez-vous ou consultations. Désactivez-le à la place.", e);
+            }
             throw new DataAccessException("Erreur lors de la suppression de l'utilisateur #" + id, e);
         }
     }
 
     private void remplirParametres(PreparedStatement ps, Utilisateur u) throws SQLException {
         ps.setString(1, u.getNom());
-        ps.setString(2, u.getPrenom());
+        ps.setString(2, u.getPrenom() != null ? u.getPrenom() : "");
         ps.setString(3, u.getCin());
         ps.setString(4, u.getTelephone());
-        ps.setString(5, u.getEmail());
+        String email = u.getEmail() != null && !u.getEmail().isBlank() ? u.getEmail().trim() : null;
+        if (email != null) {
+            ps.setString(5, email);
+        } else {
+            ps.setNull(5, Types.VARCHAR);
+        }
         ps.setString(6, u.getAdresse());
         ps.setString(7, u.getUsername());
         ps.setString(8, u.getPasswordHash());

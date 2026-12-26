@@ -50,8 +50,19 @@ public class PatientService {
     public Patient enregistrerPatient(Patient patient) throws ValidationException {
         validerPatient(patient, true);
         if (patient.getNumeroDossier() == null || patient.getNumeroDossier().isBlank()) {
-            int nextNum = patientDAO.findAll().size() + 1;
-            patient.setNumeroDossier(String.format("DOS-%d-%03d", LocalDate.now().getYear(), nextNum));
+            int year = LocalDate.now().getYear();
+            int nextNum = patientDAO.findAll().stream()
+                    .map(Patient::getId)
+                    .filter(Objects::nonNull)
+                    .mapToInt(Integer::intValue)
+                    .max()
+                    .orElse(0) + 1;
+            String candidate = String.format("DOS-%d-%03d", year, nextNum);
+            while (patientDAO.findByNumeroDossier(candidate).isPresent()) {
+                nextNum++;
+                candidate = String.format("DOS-%d-%03d", year, nextNum);
+            }
+            patient.setNumeroDossier(candidate);
         }
         return patientDAO.create(patient);
     }

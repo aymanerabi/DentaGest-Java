@@ -17,4 +17,6 @@ public interface ConsultationDAO extends GenericDAO<Consultation, Integer> {
     List<ActeRealise> findActesRealisesByConsultationId(Integer consultationId);
 
     ActeRealise addActeRealise(ActeRealise acteRealise);
+
+    boolean deleteActeRealise(Integer acteRealiseId);
 }

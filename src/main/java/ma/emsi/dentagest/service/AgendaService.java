@@ -106,6 +106,10 @@ public class AgendaService {
         return rendezVousDAO.findAll();
     }
 
+    public List<RendezVous> listerParPatient(Integer patientId) {
+        return rendezVousDAO.findByPatientId(patientId);
+    }
+
     /**
      * Détecte les rendez-vous prévus aujourd'hui dans la fenêtre temporelle à venir (ex: prochaines 120 minutes)
      * afin de déclencher une notification d'alerte à l'écran.

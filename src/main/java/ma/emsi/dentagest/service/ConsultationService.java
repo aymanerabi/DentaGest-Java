@@ -49,8 +49,14 @@ public class ConsultationService {
         if (consultation.getMotif() == null || consultation.getMotif().isBlank()) {
             throw new ValidationException("Le motif de la consultation est obligatoire.");
         }
-        if (consultation.getDiagnostic() == null || consultation.getDiagnostic().isBlank()) {
-            throw new ValidationException("Le diagnostic clinique est obligatoire.");
+        // Compatibilité schéma SQL : le champ observations porte le compte-rendu clinique unique
+        String obs = consultation.getObservations() != null ? consultation.getObservations().trim() : "";
+        String diag = consultation.getDiagnostic() != null ? consultation.getDiagnostic().trim() : "";
+        if (diag.isBlank()) {
+            consultation.setDiagnostic(!obs.isBlank() ? obs : consultation.getMotif().trim());
+        }
+        if (obs.isBlank() && !diag.isBlank()) {
+            consultation.setObservations(diag);
         }
 
         Consultation creee = consultationDAO.create(consultation);
@@ -70,6 +76,33 @@ public class ConsultationService {
             throw new ValidationException("La consultation et l'acte dentaire sont obligatoires.");
         }
         return consultationDAO.addActeRealise(acteRealise);
+    }
+
+    public boolean supprimerActeRealise(Integer acteRealiseId) {
+        return consultationDAO.deleteActeRealise(acteRealiseId);
+    }
+
+    public Consultation modifierConsultation(Consultation consultation) throws ValidationException {
+        if (consultation == null || consultation.getId() == null) {
+            throw new ValidationException("La consultation à modifier est introuvable.");
+        }
+        if (consultation.getMotif() == null || consultation.getMotif().isBlank()) {
+            throw new ValidationException("Le motif de la consultation est obligatoire.");
+        }
+        // Compatibilité schéma SQL : le champ observations porte le compte-rendu clinique unique
+        String obs = consultation.getObservations() != null ? consultation.getObservations().trim() : "";
+        String diag = consultation.getDiagnostic() != null ? consultation.getDiagnostic().trim() : "";
+        if (diag.isBlank()) {
+            consultation.setDiagnostic(!obs.isBlank() ? obs : consultation.getMotif().trim());
+        }
+        if (obs.isBlank() && !diag.isBlank()) {
+            consultation.setObservations(diag);
+        }
+        return consultationDAO.update(consultation);
+    }
+
+    public boolean supprimerConsultation(Integer consultationId) {
+        return consultationDAO.delete(consultationId);
     }
 
     public List<Consultation> listerToutesLesConsultations() {
@@ -119,5 +152,13 @@ public class ConsultationService {
 
     public List<DocumentMedical> listerDocumentsParPatient(Integer patientId) {
         return documentMedicalDAO.findByPatientId(patientId);
+    }
+
+    public List<DocumentMedical> listerDocumentsParConsultation(Integer consultationId) {
+        return documentMedicalDAO.findByConsultationId(consultationId);
+    }
+
+    public List<DocumentMedical> listerTousLesDocuments() {
+        return documentMedicalDAO.findAll();
     }
 }

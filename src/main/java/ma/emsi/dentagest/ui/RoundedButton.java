@@ -7,16 +7,17 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
 
 /**
- * Bouton arrondi réutilisable peint en Java2D avec anti-crénelage LCD sous-pixel
- * et gestion fluide des états (repos, survol, pression, désactivation).
+ * Bouton arrondi moderne peint en Java2D avec états fluides (repos, survol, pression, désactivation).
  */
 public class RoundedButton extends JButton {
 
     public enum Variant {
         PRIMARY,
+        SOFT_PRIMARY,
         SECONDARY,
         DANGER,
-        SUBTLE
+        SUBTLE,
+        GHOST
     }
 
     private final Variant variant;
@@ -48,7 +49,7 @@ public class RoundedButton extends JButton {
         setForeground(fg);
         if (iconType != null) {
             setIcon(VectorIcons.of(iconType, 15, fg));
-            setIconTextGap(8);
+            setIconTextGap(7);
         }
 
         addMouseListener(new MouseAdapter() {
@@ -100,30 +101,35 @@ public class RoundedButton extends JButton {
     private Color resolveForeground() {
         return switch (variant) {
             case PRIMARY -> Color.WHITE;
+            case SOFT_PRIMARY -> Theme.PRIMARY;
             case SECONDARY -> Theme.TEXT_DARK;
             case DANGER -> Theme.DANGER;
-            case SUBTLE -> Theme.TEXT_SECONDARY;
+            case SUBTLE, GHOST -> Theme.TEXT_SECONDARY;
         };
     }
 
     private Color resolveBackground() {
         if (!isEnabled()) {
             return switch (variant) {
-                case PRIMARY -> new Color(143, 173, 166);
+                case PRIMARY -> new Color(148, 189, 184);
+                case GHOST -> new Color(0, 0, 0, 0);
                 default -> Theme.SUBTLE_BG;
             };
         }
         return switch (variant) {
             case PRIMARY -> pressed ? Theme.PRIMARY_PRESSED : (hovered ? Theme.PRIMARY_HOVER : Theme.PRIMARY);
+            case SOFT_PRIMARY -> pressed ? Theme.PRIMARY_TINT : (hovered ? new Color(204, 251, 241, 210) : Theme.PRIMARY_SOFT);
             case SECONDARY -> pressed ? Theme.SUBTLE_HOVER : (hovered ? Theme.BG_LIGHT : Color.WHITE);
             case DANGER -> pressed ? new Color(254, 202, 202) : (hovered ? Theme.DANGER_HOVER : Theme.DANGER_BG);
-            case SUBTLE -> pressed ? Theme.SUBTLE_HOVER : (hovered ? Theme.SUBTLE_BG : Theme.BG_LIGHT);
+            case SUBTLE -> pressed ? Theme.SUBTLE_HOVER : (hovered ? Theme.SUBTLE_HOVER : Theme.SUBTLE_BG);
+            case GHOST -> pressed ? Theme.SUBTLE_HOVER : (hovered ? Theme.SUBTLE_BG : new Color(0, 0, 0, 0));
         };
     }
 
     private Color resolveBorderColor() {
         return switch (variant) {
-            case PRIMARY -> null;
+            case PRIMARY, GHOST -> null;
+            case SOFT_PRIMARY -> new Color(153, 246, 228);
             case SECONDARY -> Theme.INPUT_BORDER;
             case DANGER -> Theme.DANGER_BORDER;
             case SUBTLE -> Theme.BORDER_COLOR;
@@ -138,8 +144,11 @@ public class RoundedButton extends JButton {
         int w = getWidth();
         int h = getHeight();
 
-        g2.setColor(resolveBackground());
-        g2.fill(new RoundRectangle2D.Float(0, 0, w, h, cornerRadius, cornerRadius));
+        Color bg = resolveBackground();
+        if (bg.getAlpha() > 0) {
+            g2.setColor(bg);
+            g2.fill(new RoundRectangle2D.Float(0, 0, w, h, cornerRadius, cornerRadius));
+        }
 
         Color borderCol = resolveBorderColor();
         if (borderCol != null) {

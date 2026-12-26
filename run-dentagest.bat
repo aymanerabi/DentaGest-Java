@@ -55,7 +55,7 @@ echo   Maven : %MVN_CMD%
 echo   Projet: %CD%
 echo ================================================================================
 
-call "%MVN_CMD%" exec:java
+call "%MVN_CMD%" compile exec:java
 set "EXIT_CODE=%ERRORLEVEL%"
 if not "%EXIT_CODE%"=="0" (
     echo.

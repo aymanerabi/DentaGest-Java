@@ -9,8 +9,7 @@ import java.awt.event.FocusEvent;
 import java.awt.geom.RoundRectangle2D;
 
 /**
- * Champ de saisie arrondi réutilisable avec anneau de focus éditorial,
- * état d'erreur visuel, icône optionnelle et anti-crénelage LCD sous-pixel.
+ * Champ de saisie arrondi moderne avec anneau de focus net, état d'erreur et bouton d'effacement.
  */
 public class RoundedTextField extends JTextField {
 
@@ -106,12 +105,15 @@ public class RoundedTextField extends JTextField {
 
         if (error) {
             g2.setColor(Theme.DANGER);
-            g2.setStroke(new BasicStroke(1.3f));
-            g2.draw(new RoundRectangle2D.Float(0.65f, 0.65f, w - 1.3f, h - 1.3f, cornerRadius, cornerRadius));
-        } else if (isFocusOwner()) {
-            g2.setColor(Theme.PRIMARY);
             g2.setStroke(new BasicStroke(1.4f));
             g2.draw(new RoundRectangle2D.Float(0.7f, 0.7f, w - 1.4f, h - 1.4f, cornerRadius, cornerRadius));
+        } else if (isFocusOwner()) {
+            g2.setColor(new Color(15, 118, 110, 42));
+            g2.setStroke(new BasicStroke(3f));
+            g2.draw(new RoundRectangle2D.Float(1.5f, 1.5f, w - 3f, h - 3f, cornerRadius, cornerRadius));
+            g2.setColor(Theme.PRIMARY);
+            g2.setStroke(new BasicStroke(1.3f));
+            g2.draw(new RoundRectangle2D.Float(0.65f, 0.65f, w - 1.3f, h - 1.3f, cornerRadius, cornerRadius));
         } else {
             g2.setColor(Theme.INPUT_BORDER);
             g2.setStroke(new BasicStroke(1f));

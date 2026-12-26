@@ -7,13 +7,12 @@ import ma.emsi.dentagest.util.DatabaseConnection;
 import java.sql.*;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
 /**
  * Implémentation JDBC pure de {@link PatientDAO}.
- * Toutes les requêtes utilisent {@link PreparedStatement} pour la sécurité SQL.
+ * Toutes les requêtes s'exécutent via {@link PreparedStatement} sur la base SQL réelle.
  */
 public class PatientDAOImpl implements PatientDAO {
 
@@ -25,8 +24,8 @@ public class PatientDAOImpl implements PatientDAO {
             """;
 
     private static final String SQL_SELECT_BY_ID = "SELECT * FROM patient WHERE id = ?";
-    private static final String SQL_SELECT_BY_CIN = "SELECT * FROM patient WHERE cin = ?";
-    private static final String SQL_SELECT_BY_DOSSIER = "SELECT * FROM patient WHERE numero_dossier = ?";
+    private static final String SQL_SELECT_BY_CIN = "SELECT * FROM patient WHERE UPPER(cin) = UPPER(?)";
+    private static final String SQL_SELECT_BY_DOSSIER = "SELECT * FROM patient WHERE UPPER(numero_dossier) = UPPER(?)";
     private static final String SQL_SELECT_ALL = "SELECT * FROM patient ORDER BY nom, prenom";
 
     private static final String SQL_SEARCH = """
@@ -47,22 +46,11 @@ public class PatientDAOImpl implements PatientDAO {
 
     @Override
     public Patient create(Patient patient) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            if (patient.getId() == null) {
-                patient.setId(InMemoryDataStore.nextPatientId());
-            }
-            if (patient.getNumeroDossier() == null || patient.getNumeroDossier().isBlank()) {
-                patient.setNumeroDossier(String.format("DOS-2026-%03d", patient.getId()));
-            }
-            InMemoryDataStore.patients().put(patient.getId(), patient);
-            return patient;
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_INSERT, Statement.RETURN_GENERATED_KEYS)) {
 
             if (patient.getNumeroDossier() == null || patient.getNumeroDossier().isBlank()) {
-                patient.setNumeroDossier("DOS-" + System.currentTimeMillis() % 100000);
+                patient.setNumeroDossier("DOS-" + LocalDate.now().getYear() + "-" + (System.currentTimeMillis() % 10000));
             }
             remplirParametres(ps, patient);
             ps.setDate(14, Date.valueOf(
@@ -83,10 +71,6 @@ public class PatientDAOImpl implements PatientDAO {
     @Override
     public Optional<Patient> findById(Integer id) {
         if (id == null) return Optional.empty();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return Optional.ofNullable(InMemoryDataStore.patients().get(id));
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_ID)) {
             ps.setInt(1, id);
@@ -104,12 +88,6 @@ public class PatientDAOImpl implements PatientDAO {
     @Override
     public Optional<Patient> findByCin(String cin) {
         if (cin == null || cin.isBlank()) return Optional.empty();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.patients().values().stream()
-                    .filter(p -> p.getCin() != null && p.getCin().equalsIgnoreCase(cin.trim()))
-                    .findFirst();
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_CIN)) {
             ps.setString(1, cin.trim());
@@ -127,12 +105,6 @@ public class PatientDAOImpl implements PatientDAO {
     @Override
     public Optional<Patient> findByNumeroDossier(String numeroDossier) {
         if (numeroDossier == null || numeroDossier.isBlank()) return Optional.empty();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.patients().values().stream()
-                    .filter(p -> p.getNumeroDossier() != null && p.getNumeroDossier().equalsIgnoreCase(numeroDossier.trim()))
-                    .findFirst();
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_DOSSIER)) {
             ps.setString(1, numeroDossier.trim());
@@ -149,12 +121,6 @@ public class PatientDAOImpl implements PatientDAO {
 
     @Override
     public List<Patient> findAll() {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return new ArrayList<>(InMemoryDataStore.patients().values().stream()
-                    .sorted(Comparator.comparing(Patient::getNom, Comparator.nullsLast(String::compareToIgnoreCase)))
-                    .toList());
-        }
-
         List<Patient> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL);
@@ -173,20 +139,8 @@ public class PatientDAOImpl implements PatientDAO {
         if (keyword == null || keyword.isBlank()) {
             return findAll();
         }
-        String kw = keyword.trim().toLowerCase();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.patients().values().stream()
-                    .filter(p -> (p.getNom() != null && p.getNom().toLowerCase().contains(kw))
-                            || (p.getPrenom() != null && p.getPrenom().toLowerCase().contains(kw))
-                            || (p.getCin() != null && p.getCin().toLowerCase().contains(kw))
-                            || (p.getNumeroDossier() != null && p.getNumeroDossier().toLowerCase().contains(kw))
-                            || (p.getTelephone() != null && p.getTelephone().contains(kw)))
-                    .sorted(Comparator.comparing(Patient::getNom, Comparator.nullsLast(String::compareToIgnoreCase)))
-                    .toList();
-        }
-
         List<Patient> list = new ArrayList<>();
-        String pattern = "%" + kw + "%";
+        String pattern = "%" + keyword.trim().toLowerCase() + "%";
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SEARCH)) {
             for (int i = 1; i <= 5; i++) {
@@ -205,11 +159,6 @@ public class PatientDAOImpl implements PatientDAO {
 
     @Override
     public Patient update(Patient patient) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            InMemoryDataStore.patients().put(patient.getId(), patient);
-            return patient;
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_UPDATE)) {
             remplirParametres(ps, patient);
@@ -223,15 +172,16 @@ public class PatientDAOImpl implements PatientDAO {
 
     @Override
     public boolean delete(Integer id) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.patients().remove(id) != null;
-        }
-
+        if (id == null) return false;
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_DELETE)) {
             ps.setInt(1, id);
             return ps.executeUpdate() > 0;
         } catch (SQLException e) {
+            if (e.getSQLState() != null && e.getSQLState().startsWith("23")) {
+                throw new DataAccessException(
+                        "Impossible de supprimer ce patient car des factures comptables y sont associées.", e);
+            }
             throw new DataAccessException("Erreur lors de la suppression du patient #" + id, e);
         }
     }

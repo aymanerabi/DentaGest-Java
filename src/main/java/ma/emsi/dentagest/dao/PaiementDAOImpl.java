@@ -8,13 +8,11 @@ import ma.emsi.dentagest.util.DatabaseConnection;
 import java.sql.*;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Implémentation JDBC pure de {@link PaiementDAO} utilisant exclusivement {@link PreparedStatement}.
+ * Implémentation JDBC pure de {@link PaiementDAO}.
  */
 public class PaiementDAOImpl implements PaiementDAO {
 
@@ -37,10 +35,6 @@ public class PaiementDAOImpl implements PaiementDAO {
 
     @Override
     public Paiement create(Paiement paiement) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return createInMemory(paiement);
-        }
-
         try (Connection conn = DatabaseConnection.getConnection()) {
             return create(paiement, conn);
         } catch (SQLException e) {
@@ -50,10 +44,6 @@ public class PaiementDAOImpl implements PaiementDAO {
 
     @Override
     public Paiement create(Paiement paiement, Connection connection) throws SQLException {
-        if (connection == null && !DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return createInMemory(paiement);
-        }
-
         try (PreparedStatement ps = connection.prepareStatement(SQL_INSERT, Statement.RETURN_GENERATED_KEYS)) {
             ps.setInt(1, paiement.getFactureId());
             ps.setTimestamp(2, Timestamp.valueOf(
@@ -75,10 +65,6 @@ public class PaiementDAOImpl implements PaiementDAO {
     @Override
     public Optional<Paiement> findById(Integer id) {
         if (id == null) return Optional.empty();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return Optional.ofNullable(InMemoryDataStore.paiements().get(id));
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_ID)) {
             ps.setInt(1, id);
@@ -96,13 +82,6 @@ public class PaiementDAOImpl implements PaiementDAO {
     @Override
     public List<Paiement> findByFactureId(Integer factureId) {
         if (factureId == null) return List.of();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.paiements().values().stream()
-                    .filter(p -> Objects.equals(p.getFactureId(), factureId))
-                    .sorted(Comparator.comparing(Paiement::getDatePaiement))
-                    .toList();
-        }
-
         List<Paiement> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_FACTURE)) {
@@ -120,12 +99,6 @@ public class PaiementDAOImpl implements PaiementDAO {
 
     @Override
     public List<Paiement> findAll() {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.paiements().values().stream()
-                    .sorted(Comparator.comparing(Paiement::getDatePaiement).reversed())
-                    .toList();
-        }
-
         List<Paiement> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL);
@@ -141,11 +114,6 @@ public class PaiementDAOImpl implements PaiementDAO {
 
     @Override
     public Paiement update(Paiement paiement) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            InMemoryDataStore.paiements().put(paiement.getId(), paiement);
-            return paiement;
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_UPDATE)) {
             ps.setInt(1, paiement.getFactureId());
@@ -163,10 +131,7 @@ public class PaiementDAOImpl implements PaiementDAO {
 
     @Override
     public boolean delete(Integer id) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.paiements().remove(id) != null;
-        }
-
+        if (id == null) return false;
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_DELETE)) {
             ps.setInt(1, id);
@@ -174,14 +139,6 @@ public class PaiementDAOImpl implements PaiementDAO {
         } catch (SQLException e) {
             throw new DataAccessException("Erreur lors de la suppression du paiement #" + id, e);
         }
-    }
-
-    private Paiement createInMemory(Paiement paiement) {
-        if (paiement.getId() == null) {
-            paiement.setId(InMemoryDataStore.nextPaiementId());
-        }
-        InMemoryDataStore.paiements().put(paiement.getId(), paiement);
-        return paiement;
     }
 
     private Paiement mapRow(ResultSet rs) throws SQLException {

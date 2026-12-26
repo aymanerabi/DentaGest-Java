@@ -1,10 +1,10 @@
 package ma.emsi.dentagest.service;
 
-import ma.emsi.dentagest.dao.InMemoryDataStore;
 import ma.emsi.dentagest.exception.RendezVousChevauchementException;
 import ma.emsi.dentagest.exception.ValidationException;
 import ma.emsi.dentagest.model.RendezVous;
 import ma.emsi.dentagest.model.StatutRendezVous;
+import ma.emsi.dentagest.util.DatabaseConnection;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -26,22 +26,22 @@ class AgendaServiceTest {
 
     @BeforeEach
     void setUp() {
-        InMemoryDataStore.resetAndSeed();
+        DatabaseConnection.useTestDatabaseAndReset();
         agendaService = new AgendaService();
     }
 
     @Test
     @DisplayName("Modélisation de l'agenda d'un dentiste sous forme Map<LocalDate, List<RendezVous>>")
     void testConstruireAgendaDentisteMap() {
-        Map<LocalDate, List<RendezVous>> agendaDrAyoub = agendaService.construireAgendaDentiste(2);
+        Map<LocalDate, List<RendezVous>> agendaDrAdam = agendaService.construireAgendaDentiste(2);
 
-        assertNotNull(agendaDrAyoub, "L'agenda ne doit pas être nul");
-        assertFalse(agendaDrAyoub.isEmpty(), "L'agenda du Dr. Ayoub doit contenir des dates");
-        assertTrue(agendaDrAyoub.containsKey(LocalDate.now()),
+        assertNotNull(agendaDrAdam, "L'agenda ne doit pas être nul");
+        assertFalse(agendaDrAdam.isEmpty(), "L'agenda du Dr. Adam doit contenir des dates");
+        assertTrue(agendaDrAdam.containsKey(LocalDate.now()),
                 "L'agenda doit contenir les rendez-vous prévus aujourd'hui");
 
-        List<RendezVous> rdvsAujourdhui = agendaDrAyoub.get(LocalDate.now());
-        assertEquals(3, rdvsAujourdhui.size(), "Le Dr. Ayoub a 3 rendez-vous programmés aujourd'hui");
+        List<RendezVous> rdvsAujourdhui = agendaDrAdam.get(LocalDate.now());
+        assertEquals(3, rdvsAujourdhui.size(), "Le Dr. Adam a 3 rendez-vous programmés aujourd'hui");
     }
 
     @Test

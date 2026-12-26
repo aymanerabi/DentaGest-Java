@@ -1,18 +1,21 @@
 package ma.emsi.dentagest.ui;
 
-import ma.emsi.dentagest.model.CategorieActe;
-import ma.emsi.dentagest.model.ModePaiement;
-import ma.emsi.dentagest.model.StatutRendezVous;
+import ma.emsi.dentagest.model.*;
+import ma.emsi.dentagest.service.AgendaService;
+import ma.emsi.dentagest.service.CaisseService;
+import ma.emsi.dentagest.service.ConsultationService;
 import ma.emsi.dentagest.service.StatistiquesService;
 import org.jfree.chart.ChartFactory;
 import org.jfree.chart.ChartPanel;
 import org.jfree.chart.JFreeChart;
 import org.jfree.chart.block.BlockBorder;
+import org.jfree.chart.labels.StandardCategoryItemLabelGenerator;
 import org.jfree.chart.plot.CategoryPlot;
 import org.jfree.chart.plot.PlotOrientation;
 import org.jfree.chart.plot.RingPlot;
 import org.jfree.chart.renderer.category.BarRenderer;
 import org.jfree.chart.renderer.category.StandardBarPainter;
+import org.jfree.chart.ui.RectangleEdge;
 import org.jfree.chart.ui.RectangleInsets;
 import org.jfree.data.category.DefaultCategoryDataset;
 import org.jfree.data.general.DefaultPieDataset;
@@ -20,89 +23,262 @@ import org.jfree.data.general.DefaultPieDataset;
 import javax.swing.*;
 import java.awt.*;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.text.DecimalFormat;
+import java.time.format.DateTimeFormatter;
+import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 /**
- * Écran du Tableau de bord (Dashboard) de DentaGest.
- * - Sans sous-titre redondant ("Vue d'ensemble...")
- * - Étiquettes X concises sur l'histogramme sans troncature ("Consult.", "Soins", "Endo.", "Prothèse", "Paro.", "Radio.")
- * - Anneau RingPlot dé-dupliqué (légende inférieure seule, sans étiquettes redondantes autour de l'anneau)
- * - Cartes KPI compactes sans pastilles décoratives parasites et ajustement vertical complet sur écran portable.
+ * Tableau de bord temps réel adapté au rôle connecté (RBAC) :
+ * - Administrateur : pilotage global financier & opérationnel du cabinet
+ * - Chirurgien-Dentiste : activité clinique personnelle (mon agenda du jour, mes consultations, mes actes)
+ * - Secrétaire Médicale : accueil du jour multi-praticiens, encaissements et factures à régler.
  */
 public class DashboardPanel extends JPanel {
 
+    private static final DateTimeFormatter FMT_DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
     private final StatistiquesService statistiquesService = new StatistiquesService();
+    private final AgendaService agendaService = new AgendaService();
+    private final CaisseService caisseService = new CaisseService();
+    private final ConsultationService consultationService = new ConsultationService();
+
+    private final Utilisateur utilisateurConnecte;
     private final Consumer<String> statusLogger;
+    private final Consumer<String> onNavigateModule;
+    private final Consumer<Integer> onOpenFacture;
 
-    private final JLabel lblCaTotal = new JLabel("0.00 MAD");
-    private final JLabel lblEncaisse = new JLabel("0.00 MAD");
-    private final JLabel lblReste = new JLabel("0.00 MAD");
-    private final JLabel lblMoyenneFacture = new JLabel("0.00 MAD");
-    private final JLabel lblTotalPatients = new JLabel("0");
-    private final JLabel lblTotalConsultations = new JLabel("0");
+    private final JLabel lblKpi1 = new JLabel("—");
+    private final JLabel lblKpi1Meta = new JLabel("Chargement...");
+    private final JLabel lblKpi2 = new JLabel("—");
+    private final JLabel lblKpi2Meta = new JLabel("Chargement...");
+    private final JLabel lblKpi3 = new JLabel("—");
+    private final JLabel lblKpi3Meta = new JLabel("Chargement...");
+    private final JLabel lblKpi4 = new JLabel("—");
+    private final JLabel lblKpi4Meta = new JLabel("Chargement...");
 
-    private final JComponent resteAlertDot = new JComponent() {
-        @Override
-        protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            Theme.enableAntialiasing(g2);
-            g2.setColor(Theme.WARNING);
-            g2.fillOval(1, 3, 7, 7);
-            g2.dispose();
-        }
-    };
+    private final JPanel barChartHolder = new JPanel(new BorderLayout());
+    private final JPanel ringChartHolder = new JPanel(new BorderLayout());
+    private final JPanel todayAgendaList = new ViewportListPanel();
+    private final JPanel bottomRightList = new ViewportListPanel();
 
-    private final JPanel chartsContainer = new JPanel(new GridBagLayout());
-    private final RoundedButton btnActualiser = new RoundedButton(
-            "Actualiser",
-            VectorIcons.Type.REFRESH,
-            RoundedButton.Variant.SECONDARY
-    ).withFont(Theme.FONT_META_SEMIBOLD).withCompactPadding(5, 11);
+    private final SegmentedControl chartSwitch = new SegmentedControl("Par spécialité", "Par règlement");
+    private DonneesDashboard lastData;
 
-    public DashboardPanel(Consumer<String> statusLogger) {
+    public DashboardPanel(Utilisateur utilisateurConnecte, Consumer<String> statusLogger,
+                          Consumer<String> onNavigateModule, Consumer<Integer> onOpenFacture) {
+        this.utilisateurConnecte = utilisateurConnecte;
         this.statusLogger = statusLogger;
-        setLayout(new BorderLayout(12, 12));
+        this.onNavigateModule = onNavigateModule;
+        this.onOpenFacture = onOpenFacture;
+
+        setLayout(new BorderLayout(0, 18));
         setBackground(Theme.BG_LIGHT);
-        setBorder(BorderFactory.createEmptyBorder(14, 24, 14, 24));
+        setBorder(Theme.createPageBorder());
         initialiserComposants();
         rafraichirDonneesAsynchrone();
     }
 
+    public DashboardPanel(Consumer<String> statusLogger) {
+        this(null, statusLogger, null, null);
+    }
+
+    private boolean isDentiste() {
+        return utilisateurConnecte != null && utilisateurConnecte.getRole() == RoleUtilisateur.DENTISTE;
+    }
+
+    private boolean isSecretaire() {
+        return utilisateurConnecte != null && utilisateurConnecte.getRole() == RoleUtilisateur.SECRETAIRE;
+    }
+
     private void initialiserComposants() {
-        resteAlertDot.setPreferredSize(new Dimension(10, 12));
-        resteAlertDot.setToolTipText("Soldes patients en attente de recouvrement");
-        resteAlertDot.setVisible(false);
-
-        btnActualiser.addActionListener(e -> rafraichirDonneesAsynchrone());
-
-        JPanel kpiGrid = new JPanel(new GridLayout(1, 3, 14, 0));
+        // 1. Bandeau 4 KPI adapté au rôle
+        JPanel kpiGrid = new JPanel(new GridLayout(1, 4, 16, 0));
         kpiGrid.setOpaque(false);
-        kpiGrid.add(Theme.createKpiCard("Chiffre d'affaires facturé", lblCaTotal, "Hors factures annulées"));
-        kpiGrid.add(Theme.createKpiCard("Total encaissé", lblEncaisse, "Recettes perçues en caisse"));
-        kpiGrid.add(Theme.createKpiCard("Reste à recouvrer", lblReste, "Soldes patients en attente", resteAlertDot));
 
-        JPanel contextGrid = new JPanel(new GridLayout(1, 3, 14, 0));
-        contextGrid.setOpaque(false);
-        contextGrid.add(Theme.createKpiCard("Panier moyen", lblMoyenneFacture, "Moyenne par facture"));
-        contextGrid.add(Theme.createKpiCard("Dossiers patients", lblTotalPatients, "Patients inscrits"));
-        contextGrid.add(Theme.createKpiCard("Consultations", lblTotalConsultations, "Visites enregistrées"));
-
-        chartsContainer.setOpaque(false);
-
+        if (isDentiste()) {
+            kpiGrid.add(Theme.createKpiCard("Mes RDV du jour", lblKpi1, lblKpi1Meta, null, null));
+            kpiGrid.add(Theme.createKpiCard("Mes consultations", lblKpi2, lblKpi2Meta, null, null));
+            kpiGrid.add(Theme.createKpiCard("Dossiers patients", lblKpi3, lblKpi3Meta, null, null));
+            kpiGrid.add(Theme.createKpiCard("Actes réalisés", lblKpi4, lblKpi4Meta, null, null));
+        } else if (isSecretaire()) {
+            kpiGrid.add(Theme.createKpiCard("Accueil · RDV du jour", lblKpi1, lblKpi1Meta, null, null));
+            kpiGrid.add(Theme.createKpiCard("Total encaissé", lblKpi2, lblKpi2Meta, null, null));
+            kpiGrid.add(Theme.createKpiCard("Reste à recouvrer", lblKpi3, lblKpi3Meta, null, null));
+            kpiGrid.add(Theme.createKpiCard("Dossiers patients", lblKpi4, lblKpi4Meta, null, null));
+        } else {
+            kpiGrid.add(Theme.createKpiCard("Chiffre d'affaires", lblKpi1, lblKpi1Meta, null, null));
+            kpiGrid.add(Theme.createKpiCard("Total encaissé", lblKpi2, lblKpi2Meta, null, null));
+            kpiGrid.add(Theme.createKpiCard("Reste à recouvrer", lblKpi3, lblKpi3Meta, null, null));
+            kpiGrid.add(Theme.createKpiCard("Agenda du jour", lblKpi4, lblKpi4Meta, null, null));
+        }
         add(kpiGrid, BorderLayout.NORTH);
-        add(chartsContainer, BorderLayout.CENTER);
-        add(contextGrid, BorderLayout.SOUTH);
+
+        // 2. Corps Bento
+        JPanel bento = new JPanel(new GridBagLayout());
+        bento.setOpaque(false);
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.fill = GridBagConstraints.BOTH;
+
+        // Rangée 1 Gauche : Graphique barres
+        barChartHolder.setOpaque(false);
+        JPanel barHeaderRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        barHeaderRight.setOpaque(false);
+
+        if (isSecretaire()) {
+            chartSwitch.setSelectedIndex(1, false);
+        }
+        chartSwitch.addSelectionListener(idx -> {
+            if (lastData != null) {
+                renderBarChart(lastData, idx == 0);
+            }
+        });
+
+        RoundedButton btnRefresh = new RoundedButton("Actualiser", VectorIcons.Type.REFRESH, RoundedButton.Variant.GHOST)
+                .withFont(Theme.FONT_META_SEMIBOLD)
+                .withCompactPadding(5, 10);
+        btnRefresh.addActionListener(e -> rafraichirDonneesAsynchrone());
+
+        if (!isDentiste()) {
+            barHeaderRight.add(chartSwitch);
+        }
+        barHeaderRight.add(btnRefresh);
+
+        String barTitle = isDentiste() ? "Activité par spécialité"
+                : (isSecretaire() ? "Suivi des encaissements" : "Analyse financière");
+        String barSub = isDentiste() ? "Actes réalisés par catégorie" : "Données en temps réel";
+
+        RoundedPanel barCard = Theme.createSectionCard(barTitle, barSub, barHeaderRight, barChartHolder, null);
+
+        // Rangée 1 Droite : Agenda du jour
+        RoundedButton btnVoirAgenda = new RoundedButton("Voir l'agenda", VectorIcons.Type.ARROW_RIGHT, RoundedButton.Variant.GHOST)
+                .withFont(Theme.FONT_META_SEMIBOLD)
+                .withCompactPadding(4, 8);
+        btnVoirAgenda.setHorizontalTextPosition(SwingConstants.LEFT);
+        btnVoirAgenda.addActionListener(e -> {
+            if (onNavigateModule != null) onNavigateModule.accept("AGENDA");
+        });
+
+        JScrollPane spToday = Theme.createScrollPane(todayAgendaList);
+        spToday.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        String agendaTitle = isDentiste() ? "Mon agenda d'aujourd'hui"
+                : (isSecretaire() ? "Accueil · RDV du jour" : "Agenda d'aujourd'hui");
+        String agendaSub = isDentiste() ? "Vos rendez-vous programmés ce jour" : "Rendez-vous du cabinet ce jour";
+        RoundedPanel todayCard = Theme.createSectionCard(agendaTitle, agendaSub, btnVoirAgenda, spToday, null);
+
+        // Rangée 2 Gauche : Répartition des rendez-vous
+        ringChartHolder.setOpaque(false);
+        RoundedPanel ringCard = Theme.createSectionCard(
+                isDentiste() ? "Statut de mes rendez-vous" : "Statut des rendez-vous",
+                "Répartition de l'agenda",
+                ringChartHolder,
+                null
+        );
+
+        // Rangée 2 Droite : Dernières consultations (Dentiste) OU Factures en attente (Admin / Secrétaire)
+        String brTitle = isDentiste() ? "Mes dernières consultations" : "Factures en attente";
+        String brSub = isDentiste() ? "Visites cliniques récemment enregistrées" : "Soldes patients restant à encaisser";
+        String brCta = isDentiste() ? "Consultations" : "Ouvrir la caisse";
+        String brTarget = isDentiste() ? "CONSULTATIONS" : "CAISSE";
+
+        RoundedButton btnBottomRight = new RoundedButton(brCta, VectorIcons.Type.ARROW_RIGHT, RoundedButton.Variant.GHOST)
+                .withFont(Theme.FONT_META_SEMIBOLD)
+                .withCompactPadding(4, 8);
+        btnBottomRight.setHorizontalTextPosition(SwingConstants.LEFT);
+        btnBottomRight.addActionListener(e -> {
+            if (onNavigateModule != null) onNavigateModule.accept(brTarget);
+        });
+
+        JScrollPane spBottomRight = Theme.createScrollPane(bottomRightList);
+        spBottomRight.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        RoundedPanel bottomRightCard = Theme.createSectionCard(brTitle, brSub, btnBottomRight, spBottomRight, null);
+
+        barCard.setPreferredSize(new Dimension(10, 10));
+        todayCard.setPreferredSize(new Dimension(10, 10));
+        ringCard.setPreferredSize(new Dimension(10, 10));
+        bottomRightCard.setPreferredSize(new Dimension(10, 10));
+
+        gbc.gridy = 0;
+        gbc.weighty = 0.56;
+        gbc.gridx = 0;
+        gbc.weightx = 0.58;
+        gbc.insets = new Insets(0, 0, 16, 16);
+        bento.add(barCard, gbc);
+
+        gbc.gridx = 1;
+        gbc.weightx = 0.42;
+        gbc.insets = new Insets(0, 0, 16, 0);
+        bento.add(todayCard, gbc);
+
+        gbc.gridy = 1;
+        gbc.weighty = 0.44;
+        gbc.gridx = 0;
+        gbc.weightx = 0.40;
+        gbc.insets = new Insets(0, 0, 0, 16);
+        bento.add(ringCard, gbc);
+
+        gbc.gridx = 1;
+        gbc.weightx = 0.60;
+        gbc.insets = new Insets(0, 0, 0, 0);
+        bento.add(bottomRightCard, gbc);
+
+        add(bento, BorderLayout.CENTER);
     }
 
     public final void rafraichirDonneesAsynchrone() {
         if (statusLogger != null) {
-            statusLogger.accept("Actualisation des indicateurs en cours...");
+            statusLogger.accept("Actualisation du tableau de bord...");
         }
 
         SwingWorker<DonneesDashboard, Void> worker = new SwingWorker<>() {
             @Override
             protected DonneesDashboard doInBackground() {
+                Integer myDentistId = isDentiste() && utilisateurConnecte != null ? utilisateurConnecte.getId() : null;
+                List<RendezVous> rdvsJour = agendaService.obtenirRendezVousDuJour(myDentistId);
+
+                List<Consultation> toutesConsults = consultationService.listerToutesLesConsultations();
+                List<Consultation> mesConsults = myDentistId != null
+                        ? toutesConsults.stream().filter(c -> Objects.equals(c.getDentisteId(), myDentistId)).toList()
+                        : toutesConsults;
+
+                Map<CategorieActe, BigDecimal> revenusCat;
+                Map<StatutRendezVous, Long> rdvsStatut;
+                if (myDentistId != null) {
+                    revenusCat = mesConsults.stream()
+                            .flatMap(c -> c.getActesRealises().stream())
+                            .filter(ar -> ar.getActe() != null && ar.getActe().getCategorie() != null)
+                            .collect(Collectors.groupingBy(
+                                    ar -> ar.getActe().getCategorie(),
+                                    () -> new EnumMap<>(CategorieActe.class),
+                                    Collectors.reducing(BigDecimal.ZERO, ActeRealise::getSousTotal, BigDecimal::add)
+                            ));
+                    rdvsStatut = agendaService.construireAgendaDentiste(myDentistId).values().stream()
+                            .flatMap(List::stream)
+                            .filter(r -> r.getStatut() != null)
+                            .collect(Collectors.groupingBy(
+                                    RendezVous::getStatut,
+                                    () -> new EnumMap<>(StatutRendezVous.class),
+                                    Collectors.counting()
+                            ));
+                } else {
+                    revenusCat = statistiquesService.grouperRevenusParCategorieActe();
+                    rdvsStatut = statistiquesService.compterRendezVousParStatut();
+                }
+
+                BigDecimal myProduction = mesConsults.stream()
+                        .map(Consultation::calculerMontantTotal)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+                List<Facture> impayees = caisseService.listerToutesLesFactures().stream()
+                        .filter(f -> f.getStatut() == StatutFacture.NON_PAYEE
+                                || f.getStatut() == StatutFacture.PARTIELLEMENT_PAYEE)
+                        .toList();
+
                 return new DonneesDashboard(
                         statistiquesService.calculerChiffreAffairesTotal(),
                         statistiquesService.calculerTotalEncaisse(),
@@ -111,8 +287,12 @@ public class DashboardPanel extends JPanel {
                         statistiquesService.compterPatientsTotal(),
                         statistiquesService.compterConsultationsTotal(),
                         statistiquesService.grouperEncaissementsParMode(),
-                        statistiquesService.grouperRevenusParCategorieActe(),
-                        statistiquesService.compterRendezVousParStatut()
+                        revenusCat,
+                        rdvsStatut,
+                        rdvsJour,
+                        impayees,
+                        mesConsults,
+                        myProduction
                 );
             }
 
@@ -120,23 +300,81 @@ public class DashboardPanel extends JPanel {
             protected void done() {
                 try {
                     DonneesDashboard d = get();
-                    lblCaTotal.setText(d.caTotal() + " MAD");
-                    lblEncaisse.setText(d.encaisse() + " MAD");
-                    lblReste.setText(d.reste() + " MAD");
-                    lblMoyenneFacture.setText(d.moyenneFacture() + " MAD");
-                    lblTotalPatients.setText(String.valueOf(d.nbPatients()));
-                    lblTotalConsultations.setText(String.valueOf(d.nbConsultations()));
+                    lastData = d;
 
-                    // Point d'alerte affiché uniquement s'il existe réellement un impayé à recouvrer
-                    resteAlertDot.setVisible(d.reste() != null && d.reste().compareTo(BigDecimal.ZERO) > 0);
+                    long actifsJour = d.rdvsJour().stream()
+                            .filter(r -> r.getStatut() != StatutRendezVous.ANNULE)
+                            .count();
+                    long confirmesJour = d.rdvsJour().stream()
+                            .filter(r -> r.getStatut() == StatutRendezVous.CONFIRME)
+                            .count();
+                    int taux = 0;
+                    if (d.caTotal().compareTo(BigDecimal.ZERO) > 0) {
+                        taux = d.encaisse().multiply(BigDecimal.valueOf(100))
+                                .divide(d.caTotal(), 0, RoundingMode.HALF_UP).intValue();
+                    }
 
-                    construireGraphiquesJFreeChart(d);
+                    if (isDentiste()) {
+                        lblKpi1.setText(actifsJour + " RDV");
+                        lblKpi1Meta.setText(confirmesJour + " confirmé(s) aujourd'hui");
+
+                        lblKpi2.setText(String.valueOf(d.mesConsultations().size()));
+                        lblKpi2Meta.setText("Visites cliniques réalisées");
+
+                        lblKpi3.setText(String.valueOf(d.nbPatients()));
+                        lblKpi3Meta.setText("Patients enregistrés au cabinet");
+
+                        lblKpi4.setText(Theme.formatMoney(d.maProduction()));
+                        lblKpi4Meta.setText("Total de vos actes réalisés");
+                    } else if (isSecretaire()) {
+                        lblKpi1.setText(actifsJour + " RDV");
+                        lblKpi1Meta.setText(confirmesJour + " confirmé(s) · " + (actifsJour - confirmesJour) + " à confirmer");
+
+                        lblKpi2.setText(Theme.formatMoney(d.encaisse()));
+                        lblKpi2Meta.setText("Taux de recouvrement : " + taux + " %");
+
+                        lblKpi3.setText(Theme.formatMoney(d.reste()));
+                        lblKpi3.setForeground(d.reste().compareTo(BigDecimal.ZERO) > 0 ? Theme.WARNING : Theme.SUCCESS);
+                        lblKpi3Meta.setText(d.impayees().isEmpty()
+                                ? "Toutes les factures sont soldées"
+                                : d.impayees().size() + " facture(s) à encaisser");
+
+                        lblKpi4.setText(String.valueOf(d.nbPatients()));
+                        lblKpi4Meta.setText("Dossiers patients actifs");
+                    } else {
+                        lblKpi1.setText(Theme.formatMoney(d.caTotal()));
+                        lblKpi1Meta.setText(d.nbConsultations() + " visites · Moy. "
+                                + d.moyenneFacture().setScale(0, RoundingMode.HALF_UP) + " MAD");
+
+                        lblKpi2.setText(Theme.formatMoney(d.encaisse()));
+                        lblKpi2Meta.setText("Taux de recouvrement : " + taux + " %");
+
+                        lblKpi3.setText(Theme.formatMoney(d.reste()));
+                        lblKpi3.setForeground(d.reste().compareTo(BigDecimal.ZERO) > 0 ? Theme.WARNING : Theme.SUCCESS);
+                        lblKpi3Meta.setText(d.impayees().isEmpty()
+                                ? "Toutes les factures sont soldées"
+                                : d.impayees().size() + " facture(s) en attente");
+
+                        lblKpi4.setText(actifsJour + " RDV");
+                        lblKpi4Meta.setText(d.nbPatients() + " dossiers patients enregistrés");
+                    }
+
+                    boolean bySpecialty = isDentiste() || chartSwitch.getSelectedIndex() == 0;
+                    renderBarChart(d, bySpecialty);
+                    renderRingChart(d);
+                    renderTodayAgenda(d.rdvsJour());
+                    if (isDentiste()) {
+                        renderRecentConsultations(d.mesConsultations());
+                    } else {
+                        renderUnpaidInvoices(d.impayees());
+                    }
+
                     if (statusLogger != null) {
-                        statusLogger.accept("Tableau de bord à jour.");
+                        statusLogger.accept("Tableau de bord synchronisé avec la base SQL.");
                     }
                 } catch (Exception ex) {
                     if (statusLogger != null) {
-                        statusLogger.accept("Erreur : " + ex.getMessage());
+                        statusLogger.accept("Erreur tableau de bord : " + ex.getMessage());
                     }
                 }
             }
@@ -144,13 +382,8 @@ public class DashboardPanel extends JPanel {
         worker.execute();
     }
 
-    /**
-     * Retourne une étiquette courte et lisible garantissant zéro troncature ("...") sur l'axe X.
-     */
     public static String abrevierCategorie(CategorieActe categorie) {
-        if (categorie == null) {
-            return "";
-        }
+        if (categorie == null) return "";
         return switch (categorie) {
             case CONSULTATION -> "Consult.";
             case SOINS_CONSERVATEURS -> "Soins";
@@ -163,155 +396,327 @@ public class DashboardPanel extends JPanel {
         };
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private void construireGraphiquesJFreeChart(DonneesDashboard d) {
-        chartsContainer.removeAll();
+    private void renderBarChart(DonneesDashboard d, boolean bySpecialty) {
+        barChartHolder.removeAll();
 
-        // 1. Histogramme plat (BarChart) avec étiquettes X concises non tronquées
         DefaultCategoryDataset datasetBar = new DefaultCategoryDataset();
-        for (Map.Entry<CategorieActe, BigDecimal> entry : d.revenusParCategorie().entrySet()) {
-            datasetBar.addValue(entry.getValue(), "Revenus (MAD)", abrevierCategorie(entry.getKey()));
-        }
-        if (d.revenusParCategorie().isEmpty()) {
+        if (bySpecialty && !d.revenusParCategorie().isEmpty()) {
+            for (Map.Entry<CategorieActe, BigDecimal> entry : d.revenusParCategorie().entrySet()) {
+                datasetBar.addValue(entry.getValue(), "Revenus", abrevierCategorie(entry.getKey()));
+            }
+        } else {
             for (Map.Entry<ModePaiement, BigDecimal> entry : d.parModePaiement().entrySet()) {
-                datasetBar.addValue(entry.getValue(), "Encaissements (MAD)", entry.getKey().getLibelle());
+                datasetBar.addValue(entry.getValue(), "Encaissements", entry.getKey().getLibelle());
             }
         }
 
         JFreeChart barChart = ChartFactory.createBarChart(
-                null,
-                null,
-                "MAD",
-                datasetBar,
-                PlotOrientation.VERTICAL,
-                false,
-                true,
-                false
+                null, null, null, datasetBar,
+                PlotOrientation.VERTICAL, false, true, false
         );
         barChart.setBackgroundPaint(Color.WHITE);
         barChart.setAntiAlias(true);
         barChart.setTextAntiAlias(true);
 
-        CategoryPlot barPlot = barChart.getCategoryPlot();
-        barPlot.setBackgroundPaint(Color.WHITE);
-        barPlot.setOutlineVisible(false);
-        barPlot.setRangeGridlinePaint(Theme.TABLE_GRID);
-        barPlot.setInsets(new RectangleInsets(8, 4, 4, 8));
+        CategoryPlot plot = barChart.getCategoryPlot();
+        plot.setBackgroundPaint(Color.WHITE);
+        plot.setOutlineVisible(false);
+        plot.setRangeGridlinePaint(Theme.BORDER_COLOR);
+        plot.setRangeGridlineStroke(new BasicStroke(0.8f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER,
+                10f, new float[]{4f, 4f}, 0f));
+        plot.setInsets(new RectangleInsets(12, 8, 6, 12));
 
-        barPlot.getDomainAxis().setTickLabelFont(Theme.FONT_SMALL);
-        barPlot.getDomainAxis().setTickLabelPaint(Theme.TEXT_SECONDARY);
-        barPlot.getDomainAxis().setAxisLinePaint(Theme.BORDER_COLOR);
-        barPlot.getDomainAxis().setCategoryMargin(0.22);
-        barPlot.getDomainAxis().setMaximumCategoryLabelWidthRatio(1.45f);
-        barPlot.getDomainAxis().setMaximumCategoryLabelLines(1);
+        plot.getDomainAxis().setTickLabelFont(Theme.FONT_SMALL_MEDIUM);
+        plot.getDomainAxis().setTickLabelPaint(Theme.TEXT_SECONDARY);
+        plot.getDomainAxis().setAxisLinePaint(Theme.BORDER_COLOR);
+        plot.getDomainAxis().setCategoryMargin(0.26);
+        plot.getDomainAxis().setMaximumCategoryLabelWidthRatio(1.5f);
 
-        barPlot.getRangeAxis().setTickLabelFont(Theme.FONT_SMALL);
-        barPlot.getRangeAxis().setTickLabelPaint(Theme.TEXT_MUTED);
-        barPlot.getRangeAxis().setAxisLineVisible(false);
-        barPlot.getRangeAxis().setLabelFont(Theme.FONT_SMALL_MEDIUM);
-        barPlot.getRangeAxis().setLabelPaint(Theme.TEXT_MUTED);
+        plot.getRangeAxis().setTickLabelFont(Theme.FONT_SMALL);
+        plot.getRangeAxis().setTickLabelPaint(Theme.TEXT_MUTED);
+        plot.getRangeAxis().setAxisLineVisible(false);
+        plot.getRangeAxis().setUpperMargin(0.18);
 
-        BarRenderer renderer = (BarRenderer) barPlot.getRenderer();
+        BarRenderer renderer = (BarRenderer) plot.getRenderer();
         renderer.setBarPainter(new StandardBarPainter());
         renderer.setShadowVisible(false);
-        renderer.setSeriesPaint(0, Theme.PRIMARY);
-        renderer.setMaximumBarWidth(0.10);
+        renderer.setSeriesPaint(0, bySpecialty ? Theme.PRIMARY : new Color(14, 116, 144));
+        renderer.setMaximumBarWidth(0.11);
+        renderer.setDefaultItemLabelsVisible(true);
+        renderer.setDefaultItemLabelFont(Theme.FONT_SMALL_MEDIUM);
+        renderer.setDefaultItemLabelPaint(Theme.TEXT_SECONDARY);
+        renderer.setDefaultItemLabelGenerator(new StandardCategoryItemLabelGenerator("{2}", new DecimalFormat("#,##0")));
 
-        ChartPanel barChartPanel = new ChartPanel(barChart);
-        barChartPanel.setBackground(Color.WHITE);
-        barChartPanel.setPreferredSize(new Dimension(480, 230));
-        barChartPanel.setMinimumDrawWidth(260);
-        barChartPanel.setMinimumDrawHeight(160);
-        barChartPanel.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        ChartPanel cp = new ChartPanel(barChart);
+        cp.setBackground(Color.WHITE);
+        cp.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+        cp.setMinimumDrawWidth(260);
+        cp.setMinimumDrawHeight(150);
+        barChartHolder.add(cp, BorderLayout.CENTER);
+        barChartHolder.revalidate();
+        barChartHolder.repaint();
+    }
 
-        JPanel barCard = Theme.createSectionCard(
-                "Chiffre d'affaires par spécialité",
-                null,
-                btnActualiser,
-                barChartPanel,
-                null
-        );
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void renderRingChart(DonneesDashboard d) {
+        ringChartHolder.removeAll();
 
-        // 2. Graphique en anneau dé-dupliqué : légende inférieure seule, sans callouts autour de l'anneau
         DefaultPieDataset datasetPie = new DefaultPieDataset();
         for (Map.Entry<StatutRendezVous, Long> entry : d.rdvsParStatut().entrySet()) {
             datasetPie.setValue(entry.getKey().getLibelle() + " (" + entry.getValue() + ")", entry.getValue());
         }
 
-        JFreeChart ringChart = ChartFactory.createRingChart(
-                null,
-                datasetPie,
-                true,
-                true,
-                false
-        );
+        JFreeChart ringChart = ChartFactory.createRingChart(null, datasetPie, true, true, false);
         ringChart.setBackgroundPaint(Color.WHITE);
         ringChart.setAntiAlias(true);
         ringChart.setTextAntiAlias(true);
 
         if (ringChart.getLegend() != null) {
+            ringChart.getLegend().setPosition(RectangleEdge.RIGHT);
             ringChart.getLegend().setFrame(BlockBorder.NONE);
             ringChart.getLegend().setBackgroundPaint(Color.WHITE);
             ringChart.getLegend().setItemFont(Theme.FONT_META);
-            ringChart.getLegend().setItemPaint(Theme.TEXT_DARK);
-            ringChart.getLegend().setPadding(new RectangleInsets(4, 8, 6, 8));
+            ringChart.getLegend().setItemPaint(Theme.TEXT_SECONDARY);
+            ringChart.getLegend().setPadding(new RectangleInsets(4, 8, 4, 12));
         }
 
-        RingPlot ringPlot = (RingPlot) ringChart.getPlot();
-        ringPlot.setBackgroundPaint(Color.WHITE);
-        ringPlot.setOutlineVisible(false);
-        ringPlot.setShadowPaint(null);
-        ringPlot.setSectionDepth(0.38);
-        ringPlot.setSeparatorsVisible(true);
-        ringPlot.setSeparatorPaint(Color.WHITE);
-        ringPlot.setSeparatorStroke(new BasicStroke(2.2f));
-        // Suppression stricte des callouts redondants autour de l'anneau (légende conservée)
-        ringPlot.setLabelGenerator(null);
-        ringPlot.setInsets(new RectangleInsets(8, 8, 4, 8));
+        RingPlot plot = (RingPlot) ringChart.getPlot();
+        plot.setBackgroundPaint(Color.WHITE);
+        plot.setOutlineVisible(false);
+        plot.setShadowPaint(null);
+        plot.setSectionDepth(0.36);
+        plot.setSeparatorsVisible(true);
+        plot.setSeparatorPaint(Color.WHITE);
+        plot.setSeparatorStroke(new BasicStroke(2.4f));
+        plot.setLabelGenerator(null);
+        plot.setInsets(new RectangleInsets(6, 6, 6, 6));
 
         Color[] palette = {
                 Theme.PRIMARY,
                 Theme.SUCCESS,
-                Theme.ACCENT,
                 Theme.WARNING,
-                new Color(148, 163, 184)
+                new Color(14, 165, 233),
+                Theme.DANGER
         };
         int idx = 0;
         for (Object key : datasetPie.getKeys()) {
-            ringPlot.setSectionPaint((Comparable) key, palette[idx % palette.length]);
+            plot.setSectionPaint((Comparable) key, palette[idx % palette.length]);
             idx++;
         }
 
-        ChartPanel ringChartPanel = new ChartPanel(ringChart);
-        ringChartPanel.setBackground(Color.WHITE);
-        ringChartPanel.setPreferredSize(new Dimension(280, 230));
-        ringChartPanel.setMinimumDrawWidth(200);
-        ringChartPanel.setMinimumDrawHeight(160);
-        ringChartPanel.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        ChartPanel cp = new ChartPanel(ringChart);
+        cp.setBackground(Color.WHITE);
+        cp.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+        cp.setMinimumDrawWidth(200);
+        cp.setMinimumDrawHeight(140);
+        ringChartHolder.add(cp, BorderLayout.CENTER);
+        ringChartHolder.revalidate();
+        ringChartHolder.repaint();
+    }
 
-        JPanel ringCard = Theme.createSectionCard(
-                "Répartition des rendez-vous",
-                null,
-                ringChartPanel,
-                null
-        );
+    private void renderTodayAgenda(List<RendezVous> rdvsJour) {
+        todayAgendaList.removeAll();
+        if (rdvsJour == null || rdvsJour.isEmpty()) {
+            todayAgendaList.add(createEmptyRow("Aucun rendez-vous programmé aujourd'hui."));
+        } else {
+            for (RendezVous r : rdvsJour) {
+                JPanel row = new JPanel(new BorderLayout(12, 0));
+                row.setOpaque(false);
+                row.setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.TABLE_GRID),
+                        BorderFactory.createEmptyBorder(10, 2, 10, 2)
+                ));
+                row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 58));
 
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.gridy = 0;
-        gbc.fill = GridBagConstraints.BOTH;
-        gbc.weighty = 1.0;
-        gbc.insets = new Insets(0, 0, 0, 14);
-        gbc.gridx = 0;
-        gbc.weightx = 0.64;
-        chartsContainer.add(barCard, gbc);
+                String time = r.getDateHeureDebut() != null ? r.getDateHeureDebut().toLocalTime().toString() : "--:--";
+                JLabel timeLbl = new JLabel(time);
+                timeLbl.setFont(Theme.FONT_META_SEMIBOLD);
+                timeLbl.setForeground(Theme.PRIMARY);
+                timeLbl.setPreferredSize(new Dimension(46, 20));
 
-        gbc.gridx = 1;
-        gbc.weightx = 0.36;
-        gbc.insets = new Insets(0, 0, 0, 0);
-        chartsContainer.add(ringCard, gbc);
+                JPanel info = new JPanel(new GridLayout(2, 1, 0, 1));
+                info.setOpaque(false);
+                String patName = r.getPatient() != null ? r.getPatient().getNomComplet() : "Patient #" + r.getPatientId();
+                JLabel lblPat = new JLabel(patName);
+                lblPat.setFont(Theme.FONT_UI_SEMIBOLD);
+                lblPat.setForeground(Theme.TEXT_DARK);
 
-        chartsContainer.revalidate();
-        chartsContainer.repaint();
+                JLabel lblMotif = new JLabel(r.getMotif());
+                lblMotif.setFont(Theme.FONT_SMALL);
+                lblMotif.setForeground(Theme.TEXT_MUTED);
+                info.add(lblPat);
+                info.add(lblMotif);
+
+                PillBadge.Tone tone = switch (r.getStatut()) {
+                    case CONFIRME, TERMINE -> PillBadge.Tone.SUCCESS;
+                    case PLANIFIE, EN_COURS -> PillBadge.Tone.WARNING;
+                    case ANNULE -> PillBadge.Tone.DANGER;
+                };
+                PillBadge statusLbl = new PillBadge(r.getStatut().getLibelle(), tone);
+
+                row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                row.addMouseListener(new java.awt.event.MouseAdapter() {
+                    @Override
+                    public void mouseClicked(java.awt.event.MouseEvent e) {
+                        if (onNavigateModule != null) onNavigateModule.accept("AGENDA");
+                    }
+                });
+
+                row.add(timeLbl, BorderLayout.WEST);
+                row.add(info, BorderLayout.CENTER);
+                row.add(statusLbl, BorderLayout.EAST);
+                todayAgendaList.add(row);
+            }
+        }
+        todayAgendaList.revalidate();
+        todayAgendaList.repaint();
+    }
+
+    private void renderRecentConsultations(List<Consultation> consults) {
+        bottomRightList.removeAll();
+        if (consults == null || consults.isEmpty()) {
+            bottomRightList.add(createEmptyRow("Aucune consultation enregistrée."));
+        } else {
+            int max = Math.min(5, consults.size());
+            for (int i = 0; i < max; i++) {
+                Consultation c = consults.get(i);
+                JPanel row = new JPanel(new BorderLayout(12, 0));
+                row.setOpaque(false);
+                row.setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.TABLE_GRID),
+                        BorderFactory.createEmptyBorder(9, 2, 9, 2)
+                ));
+                row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+
+                String patName = c.getPatient() != null ? c.getPatient().getNomComplet() : "Patient #" + c.getPatientId();
+                String dt = c.getDateConsultation() != null ? c.getDateConsultation().toLocalDate().format(FMT_DATE) : "";
+
+                JPanel info = new JPanel(new GridLayout(2, 1, 0, 1));
+                info.setOpaque(false);
+                JLabel lblPat = new JLabel(patName);
+                lblPat.setFont(Theme.FONT_UI_SEMIBOLD);
+                lblPat.setForeground(Theme.TEXT_DARK);
+                JLabel lblSub = new JLabel(dt + " · " + c.getMotif());
+                lblSub.setFont(Theme.FONT_SMALL);
+                lblSub.setForeground(Theme.TEXT_MUTED);
+                info.add(lblPat);
+                info.add(lblSub);
+
+                JLabel lblAmt = new JLabel(Theme.formatMoney(c.calculerMontantTotal()));
+                lblAmt.setFont(Theme.FONT_UI_SEMIBOLD);
+                lblAmt.setForeground(Theme.PRIMARY);
+
+                row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                row.addMouseListener(new java.awt.event.MouseAdapter() {
+                    @Override
+                    public void mouseClicked(java.awt.event.MouseEvent e) {
+                        if (onNavigateModule != null) onNavigateModule.accept("CONSULTATIONS");
+                    }
+                });
+
+                row.add(new AvatarCircle(patName, 32), BorderLayout.WEST);
+                row.add(info, BorderLayout.CENTER);
+                row.add(lblAmt, BorderLayout.EAST);
+                bottomRightList.add(row);
+            }
+        }
+        bottomRightList.revalidate();
+        bottomRightList.repaint();
+    }
+
+    private void renderUnpaidInvoices(List<Facture> impayees) {
+        bottomRightList.removeAll();
+        if (impayees == null || impayees.isEmpty()) {
+            bottomRightList.add(createEmptyRow("Aucune facture en attente de règlement."));
+        } else {
+            for (Facture f : impayees) {
+                JPanel row = new JPanel(new BorderLayout(12, 0));
+                row.setOpaque(false);
+                row.setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.TABLE_GRID),
+                        BorderFactory.createEmptyBorder(9, 2, 9, 2)
+                ));
+                row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+
+                String patName = f.getPatient() != null ? f.getPatient().getNomComplet() : "Patient #" + f.getPatientId();
+                JPanel info = new JPanel(new GridLayout(2, 1, 0, 1));
+                info.setOpaque(false);
+                JLabel lblNum = new JLabel(patName);
+                lblNum.setFont(Theme.FONT_UI_SEMIBOLD);
+                lblNum.setForeground(Theme.TEXT_DARK);
+                JLabel lblSub = new JLabel(f.getNumeroFacture() + " · Total " + Theme.formatMoney(f.getMontantTotal()));
+                lblSub.setFont(Theme.FONT_SMALL);
+                lblSub.setForeground(Theme.TEXT_MUTED);
+                info.add(lblNum);
+                info.add(lblSub);
+
+                JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 6));
+                right.setOpaque(false);
+                JLabel lblResteRow = new JLabel(Theme.formatMoney(f.getResteAPayer()));
+                lblResteRow.setFont(Theme.FONT_UI_SEMIBOLD);
+                lblResteRow.setForeground(Theme.WARNING);
+
+                PillBadge.Tone tone = f.getStatut() == StatutFacture.NON_PAYEE
+                        ? PillBadge.Tone.DANGER : PillBadge.Tone.WARNING;
+                PillBadge badge = new PillBadge(f.getStatut().getLibelle(), tone);
+
+                right.add(lblResteRow);
+                right.add(badge);
+
+                row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                row.addMouseListener(new java.awt.event.MouseAdapter() {
+                    @Override
+                    public void mouseClicked(java.awt.event.MouseEvent e) {
+                        if (onOpenFacture != null) {
+                            onOpenFacture.accept(f.getId());
+                        } else if (onNavigateModule != null) {
+                            onNavigateModule.accept("CAISSE");
+                        }
+                    }
+                });
+
+                row.add(new AvatarCircle(patName, 32), BorderLayout.WEST);
+                row.add(info, BorderLayout.CENTER);
+                row.add(right, BorderLayout.EAST);
+                bottomRightList.add(row);
+            }
+        }
+        bottomRightList.revalidate();
+        bottomRightList.repaint();
+    }
+
+    private JPanel createEmptyRow(String text) {
+        JPanel p = new JPanel(new GridBagLayout());
+        p.setOpaque(false);
+        p.setBorder(BorderFactory.createEmptyBorder(28, 12, 28, 12));
+        JLabel lbl = new JLabel(text);
+        lbl.setFont(Theme.FONT_META);
+        lbl.setForeground(Theme.TEXT_MUTED);
+        p.add(lbl);
+        return p;
+    }
+
+    private static final class ViewportListPanel extends JPanel implements Scrollable {
+        ViewportListPanel() {
+            setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+            setBackground(Color.WHITE);
+            setBorder(BorderFactory.createEmptyBorder(6, 16, 6, 16));
+        }
+
+        @Override
+        public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) { return 16; }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) { return 48; }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() { return true; }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() { return false; }
     }
 
     private record DonneesDashboard(
@@ -323,7 +728,11 @@ public class DashboardPanel extends JPanel {
             int nbConsultations,
             Map<ModePaiement, BigDecimal> parModePaiement,
             Map<CategorieActe, BigDecimal> revenusParCategorie,
-            Map<StatutRendezVous, Long> rdvsParStatut
+            Map<StatutRendezVous, Long> rdvsParStatut,
+            List<RendezVous> rdvsJour,
+            List<Facture> impayees,
+            List<Consultation> mesConsultations,
+            BigDecimal maProduction
     ) {
     }
 }

@@ -1,9 +1,9 @@
 package ma.emsi.dentagest.service;
 
-import ma.emsi.dentagest.dao.InMemoryDataStore;
 import ma.emsi.dentagest.exception.PaiementInvalideException;
 import ma.emsi.dentagest.exception.ValidationException;
 import ma.emsi.dentagest.model.*;
+import ma.emsi.dentagest.util.DatabaseConnection;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -14,17 +14,18 @@ import java.time.LocalDateTime;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Suite de tests unitaires JUnit 5 pour {@link CaisseService}.
- * Vérifie les règles métier de facturation, le calcul des soldes et la validation des paiements.
+ * Suite de tests unitaires JUnit 5 pour {@link CaisseService} sur base SQL JDBC réelle.
  */
 class CaisseServiceTest {
 
     private CaisseService caisseService;
+    private ConsultationService consultationService;
 
     @BeforeEach
     void setUp() {
-        InMemoryDataStore.resetAndSeed();
+        DatabaseConnection.useTestDatabaseAndReset();
         caisseService = new CaisseService();
+        consultationService = new ConsultationService();
     }
 
     @Test
@@ -34,14 +35,14 @@ class CaisseServiceTest {
         Paiement p1 = caisseService.enregistrerPaiement(4, new BigDecimal("250.00"), ModePaiement.ESPECES, "ESP-TEST-1");
         assertNotNull(p1.getId());
 
-        Facture fApresPartiel = InMemoryDataStore.factures().get(4);
+        Facture fApresPartiel = caisseService.trouverParId(4).orElseThrow();
         assertEquals(0, new BigDecimal("250.00").compareTo(fApresPartiel.getMontantPaye()));
         assertEquals(0, new BigDecimal("400.00").compareTo(fApresPartiel.getResteAPayer()));
         assertEquals(StatutFacture.PARTIELLEMENT_PAYEE, fApresPartiel.getStatut());
 
         // Règlement du solde restant (400.00 MAD)
         caisseService.enregistrerPaiement(4, new BigDecimal("400.00"), ModePaiement.CARTE_BANCAIRE, "TPE-TEST-2");
-        Facture fApresSolde = InMemoryDataStore.factures().get(4);
+        Facture fApresSolde = caisseService.trouverParId(4).orElseThrow();
         assertEquals(0, new BigDecimal("650.00").compareTo(fApresSolde.getMontantPaye()));
         assertEquals(0, BigDecimal.ZERO.compareTo(fApresSolde.getResteAPayer()));
         assertEquals(StatutFacture.PAYEE, fApresSolde.getStatut());
@@ -59,8 +60,14 @@ class CaisseServiceTest {
     @Test
     @DisplayName("Création transactionnelle d'une facture et de son acompte initial")
     void testCreerFactureAvecPaiementTransactionnel() throws PaiementInvalideException, ValidationException {
+        // Créer une nouvelle consultation non encore facturée pour respecter UNIQUE(consultation_id) en SQL réel
+        Consultation consult = consultationService.enregistrerConsultation(new Consultation(
+                null, null, 5, 2, LocalDateTime.now(),
+                "Contrôle et soin", "Carie simple", "RAS"
+        ));
+
         Facture nouvelle = new Facture(
-                null, "FAC-2026-9999", 4, 4, LocalDateTime.now(),
+                null, "FAC-2026-9999", consult.getId(), 5, LocalDateTime.now(),
                 new BigDecimal("1200.00"), BigDecimal.ZERO, StatutFacture.NON_PAYEE
         );
         Paiement acompte = new Paiement(

@@ -371,9 +371,10 @@ L'écran d'authentification permet de saisir les identifiants ou d'utiliser les 
 
 | Rôle RBAC | Identifiant | Mot de passe | Droits d'accès dans l'interface |
 | :--- | :--- | :--- | :--- |
-| **Administrateur** | `admin` | `admin123` | Accès intégral : Tableau de bord, Patients, Agenda, Consultations & PDF, Caisse, Administration & Empreintes SHA-256. |
-| **Chirurgien-Dentiste** | `dr.ayoub` / `dr.alami` / `dr.bennani` | `dent123` | Tableau de bord, Dossiers Patients, Agenda personnel, **Consultations cliniques, Actes FDI, Ordonnances & Certificats PDF**, Caisse. |
-| **Secrétaire Médicale** | `sec.salma` | `sec123` | Tableau de bord, Dossiers Patients, Agenda & Rendez-vous, Facturation & Caisse (accès restreint : pas d'accès à la saisie clinique médicale). |
+| **Administrateur** | `ayoub` | `admin123` | Accès intégral : Tableau de bord, Patients, Agenda, Consultations & PDF, Caisse, Administration & Empreintes SHA-256. |
+| **Administrateur** | `aymane` | `aymane123` | Accès intégral (second compte administrateur). |
+| **Chirurgien-Dentiste** | `adam` | `dent123` | Tableau de bord clinique, Dossiers Patients, Agenda personnel, **Consultations, Actes FDI, Ordonnances & Certificats PDF**, Caisse. |
+| **Secrétaire Médicale** | `ibtissam` | `sec123` | Tableau de bord, Dossiers Patients, Agenda & Rendez-vous, Facturation & Caisse (accès restreint : pas d'accès à la saisie clinique médicale). |
 
 ### 5.3 Guide par Écran
 1. **Tableau de Bord :** Visualisez en un coup d'œil les 6 cartes KPI financières et cliniques ainsi que les 2 graphiques **JFreeChart** (Histogramme des revenus par spécialité et Camembert des statuts de rendez-vous).

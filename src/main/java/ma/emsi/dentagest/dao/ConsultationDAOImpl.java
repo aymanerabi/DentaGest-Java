@@ -9,13 +9,11 @@ import ma.emsi.dentagest.util.DatabaseConnection;
 import java.sql.*;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Implémentation JDBC pure de {@link ConsultationDAO} utilisant exclusivement {@link PreparedStatement}.
+ * Implémentation JDBC pure de {@link ConsultationDAO}.
  */
 public class ConsultationDAOImpl implements ConsultationDAO {
 
@@ -28,6 +26,8 @@ public class ConsultationDAOImpl implements ConsultationDAO {
             INSERT INTO acte_realise (consultation_id, acte_id, numero_dent, quantite, prix_applique, remarque)
             VALUES (?, ?, ?, ?, ?, ?)
             """;
+
+    private static final String SQL_DELETE_ACTE_REALISE = "DELETE FROM acte_realise WHERE id = ?";
 
     private static final String SQL_SELECT_BY_ID = "SELECT * FROM consultation WHERE id = ?";
     private static final String SQL_SELECT_ALL = "SELECT * FROM consultation ORDER BY date_consultation DESC";
@@ -49,25 +49,6 @@ public class ConsultationDAOImpl implements ConsultationDAO {
 
     @Override
     public Consultation create(Consultation consultation) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            if (consultation.getId() == null) {
-                consultation.setId(InMemoryDataStore.nextConsultId());
-            }
-            for (ActeRealise ar : consultation.getActesRealises()) {
-                ar.setConsultationId(consultation.getId());
-                if (ar.getId() == null) {
-                    ar.setId(InMemoryDataStore.nextActeRealiseId());
-                }
-                if (ar.getActe() == null && ar.getActeId() != null) {
-                    acteDAO.findById(ar.getActeId()).ifPresent(ar::setActe);
-                }
-                InMemoryDataStore.actesRealises().put(ar.getId(), ar);
-            }
-            enrichirAssociations(consultation);
-            InMemoryDataStore.consultations().put(consultation.getId(), consultation);
-            return consultation;
-        }
-
         try (Connection conn = DatabaseConnection.getConnection()) {
             conn.setAutoCommit(false);
             try (PreparedStatement ps = conn.prepareStatement(SQL_INSERT, Statement.RETURN_GENERATED_KEYS)) {
@@ -111,27 +92,15 @@ public class ConsultationDAOImpl implements ConsultationDAO {
                 conn.setAutoCommit(true);
             }
         } catch (SQLException e) {
+            if (e.getSQLState() != null && e.getSQLState().startsWith("23")) {
+                throw new DataAccessException("Ce rendez-vous est déjà associé à une consultation existante.", e);
+            }
             throw new DataAccessException("Erreur lors de l'enregistrement de la consultation : " + e.getMessage(), e);
         }
     }
 
     @Override
     public ActeRealise addActeRealise(ActeRealise ar) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            if (ar.getId() == null) {
-                ar.setId(InMemoryDataStore.nextActeRealiseId());
-            }
-            if (ar.getActe() == null && ar.getActeId() != null) {
-                acteDAO.findById(ar.getActeId()).ifPresent(ar::setActe);
-            }
-            InMemoryDataStore.actesRealises().put(ar.getId(), ar);
-            Consultation c = InMemoryDataStore.consultations().get(ar.getConsultationId());
-            if (c != null && !c.getActesRealises().contains(ar)) {
-                c.ajouterActeRealise(ar);
-            }
-            return ar;
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_INSERT_ACTE_REALISE, Statement.RETURN_GENERATED_KEYS)) {
             ps.setInt(1, ar.getConsultationId());
@@ -156,14 +125,20 @@ public class ConsultationDAOImpl implements ConsultationDAO {
     }
 
     @Override
+    public boolean deleteActeRealise(Integer acteRealiseId) {
+        if (acteRealiseId == null) return false;
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(SQL_DELETE_ACTE_REALISE)) {
+            ps.setInt(1, acteRealiseId);
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            throw new DataAccessException("Erreur lors de la suppression de l'acte réalisé #" + acteRealiseId, e);
+        }
+    }
+
+    @Override
     public Optional<Consultation> findById(Integer id) {
         if (id == null) return Optional.empty();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            Consultation c = InMemoryDataStore.consultations().get(id);
-            if (c != null) enrichirAssociations(c);
-            return Optional.ofNullable(c);
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_ID)) {
             ps.setInt(1, id);
@@ -180,13 +155,6 @@ public class ConsultationDAOImpl implements ConsultationDAO {
 
     @Override
     public List<Consultation> findAll() {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            List<Consultation> list = new ArrayList<>(InMemoryDataStore.consultations().values());
-            list.forEach(this::enrichirAssociations);
-            list.sort(Comparator.comparing(Consultation::getDateConsultation).reversed());
-            return list;
-        }
-
         List<Consultation> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL);
@@ -203,14 +171,6 @@ public class ConsultationDAOImpl implements ConsultationDAO {
     @Override
     public List<Consultation> findByPatientId(Integer patientId) {
         if (patientId == null) return List.of();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.consultations().values().stream()
-                    .filter(c -> Objects.equals(c.getPatientId(), patientId))
-                    .peek(this::enrichirAssociations)
-                    .sorted(Comparator.comparing(Consultation::getDateConsultation).reversed())
-                    .toList();
-        }
-
         List<Consultation> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_PATIENT)) {
@@ -229,14 +189,6 @@ public class ConsultationDAOImpl implements ConsultationDAO {
     @Override
     public List<Consultation> findByDentisteId(Integer dentisteId) {
         if (dentisteId == null) return List.of();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.consultations().values().stream()
-                    .filter(c -> Objects.equals(c.getDentisteId(), dentisteId))
-                    .peek(this::enrichirAssociations)
-                    .sorted(Comparator.comparing(Consultation::getDateConsultation).reversed())
-                    .toList();
-        }
-
         List<Consultation> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_DENTISTE)) {
@@ -255,18 +207,6 @@ public class ConsultationDAOImpl implements ConsultationDAO {
     @Override
     public List<ActeRealise> findActesRealisesByConsultationId(Integer consultationId) {
         if (consultationId == null) return List.of();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.actesRealises().values().stream()
-                    .filter(ar -> Objects.equals(ar.getConsultationId(), consultationId))
-                    .peek(ar -> {
-                        if (ar.getActe() == null && ar.getActeId() != null) {
-                            acteDAO.findById(ar.getActeId()).ifPresent(ar::setActe);
-                        }
-                    })
-                    .sorted(Comparator.comparing(ActeRealise::getId))
-                    .toList();
-        }
-
         List<ActeRealise> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ACTES_REALISES)) {
@@ -294,12 +234,6 @@ public class ConsultationDAOImpl implements ConsultationDAO {
 
     @Override
     public Consultation update(Consultation consultation) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            enrichirAssociations(consultation);
-            InMemoryDataStore.consultations().put(consultation.getId(), consultation);
-            return consultation;
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_UPDATE)) {
             remplirParametres(ps, consultation);
@@ -314,15 +248,16 @@ public class ConsultationDAOImpl implements ConsultationDAO {
 
     @Override
     public boolean delete(Integer id) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.consultations().remove(id) != null;
-        }
-
+        if (id == null) return false;
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_DELETE)) {
             ps.setInt(1, id);
             return ps.executeUpdate() > 0;
         } catch (SQLException e) {
+            if (e.getSQLState() != null && e.getSQLState().startsWith("23")) {
+                throw new DataAccessException(
+                        "Impossible de supprimer cette consultation car une facture y est associée.", e);
+            }
             throw new DataAccessException("Erreur lors de la suppression de la consultation #" + id, e);
         }
     }

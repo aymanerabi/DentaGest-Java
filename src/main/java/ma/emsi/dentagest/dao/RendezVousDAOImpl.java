@@ -9,14 +9,11 @@ import ma.emsi.dentagest.util.DatabaseConnection;
 import java.sql.*;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 
 /**
  * Implémentation JDBC pure de {@link RendezVousDAO}.
- * Utilise exclusivement {@link PreparedStatement}.
  */
 public class RendezVousDAOImpl implements RendezVousDAO {
 
@@ -28,8 +25,8 @@ public class RendezVousDAOImpl implements RendezVousDAO {
     private static final String SQL_SELECT_BY_ID = "SELECT * FROM rendez_vous WHERE id = ?";
     private static final String SQL_SELECT_ALL = "SELECT * FROM rendez_vous ORDER BY date_heure_debut DESC";
     private static final String SQL_SELECT_BY_DENTISTE = "SELECT * FROM rendez_vous WHERE dentiste_id = ? ORDER BY date_heure_debut ASC";
-    private static final String SQL_SELECT_BY_DATE = "SELECT * FROM rendez_vous WHERE DATE(date_heure_debut) = ? ORDER BY date_heure_debut ASC";
-    private static final String SQL_SELECT_BY_DENTISTE_AND_DATE = "SELECT * FROM rendez_vous WHERE dentiste_id = ? AND DATE(date_heure_debut) = ? ORDER BY date_heure_debut ASC";
+    private static final String SQL_SELECT_BY_DATE = "SELECT * FROM rendez_vous WHERE CAST(date_heure_debut AS DATE) = ? ORDER BY date_heure_debut ASC";
+    private static final String SQL_SELECT_BY_DENTISTE_AND_DATE = "SELECT * FROM rendez_vous WHERE dentiste_id = ? AND CAST(date_heure_debut AS DATE) = ? ORDER BY date_heure_debut ASC";
     private static final String SQL_SELECT_BY_PATIENT = "SELECT * FROM rendez_vous WHERE patient_id = ? ORDER BY date_heure_debut DESC";
 
     private static final String SQL_UPDATE = """
@@ -45,15 +42,6 @@ public class RendezVousDAOImpl implements RendezVousDAO {
 
     @Override
     public RendezVous create(RendezVous rdv) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            if (rdv.getId() == null) {
-                rdv.setId(InMemoryDataStore.nextRdvId());
-            }
-            enrichirAssociations(rdv);
-            InMemoryDataStore.rendezVous().put(rdv.getId(), rdv);
-            return rdv;
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_INSERT, Statement.RETURN_GENERATED_KEYS)) {
             remplirParametres(ps, rdv);
@@ -73,12 +61,6 @@ public class RendezVousDAOImpl implements RendezVousDAO {
     @Override
     public Optional<RendezVous> findById(Integer id) {
         if (id == null) return Optional.empty();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            RendezVous rdv = InMemoryDataStore.rendezVous().get(id);
-            if (rdv != null) enrichirAssociations(rdv);
-            return Optional.ofNullable(rdv);
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_ID)) {
             ps.setInt(1, id);
@@ -95,13 +77,6 @@ public class RendezVousDAOImpl implements RendezVousDAO {
 
     @Override
     public List<RendezVous> findAll() {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            List<RendezVous> list = new ArrayList<>(InMemoryDataStore.rendezVous().values());
-            list.forEach(this::enrichirAssociations);
-            list.sort(Comparator.comparing(RendezVous::getDateHeureDebut));
-            return list;
-        }
-
         List<RendezVous> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL);
@@ -118,14 +93,6 @@ public class RendezVousDAOImpl implements RendezVousDAO {
     @Override
     public List<RendezVous> findByDentisteId(Integer dentisteId) {
         if (dentisteId == null) return List.of();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.rendezVous().values().stream()
-                    .filter(r -> Objects.equals(r.getDentisteId(), dentisteId))
-                    .peek(this::enrichirAssociations)
-                    .sorted(Comparator.comparing(RendezVous::getDateHeureDebut))
-                    .toList();
-        }
-
         List<RendezVous> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_DENTISTE)) {
@@ -144,14 +111,6 @@ public class RendezVousDAOImpl implements RendezVousDAO {
     @Override
     public List<RendezVous> findByDate(LocalDate date) {
         if (date == null) return List.of();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.rendezVous().values().stream()
-                    .filter(r -> r.getDateHeureDebut() != null && r.getDateHeureDebut().toLocalDate().equals(date))
-                    .peek(this::enrichirAssociations)
-                    .sorted(Comparator.comparing(RendezVous::getDateHeureDebut))
-                    .toList();
-        }
-
         List<RendezVous> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_DATE)) {
@@ -170,16 +129,6 @@ public class RendezVousDAOImpl implements RendezVousDAO {
     @Override
     public List<RendezVous> findByDentisteAndDate(Integer dentisteId, LocalDate date) {
         if (dentisteId == null || date == null) return List.of();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.rendezVous().values().stream()
-                    .filter(r -> Objects.equals(r.getDentisteId(), dentisteId)
-                            && r.getDateHeureDebut() != null
-                            && r.getDateHeureDebut().toLocalDate().equals(date))
-                    .peek(this::enrichirAssociations)
-                    .sorted(Comparator.comparing(RendezVous::getDateHeureDebut))
-                    .toList();
-        }
-
         List<RendezVous> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_DENTISTE_AND_DATE)) {
@@ -199,14 +148,6 @@ public class RendezVousDAOImpl implements RendezVousDAO {
     @Override
     public List<RendezVous> findByPatientId(Integer patientId) {
         if (patientId == null) return List.of();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.rendezVous().values().stream()
-                    .filter(r -> Objects.equals(r.getPatientId(), patientId))
-                    .peek(this::enrichirAssociations)
-                    .sorted(Comparator.comparing(RendezVous::getDateHeureDebut).reversed())
-                    .toList();
-        }
-
         List<RendezVous> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_PATIENT)) {
@@ -224,12 +165,6 @@ public class RendezVousDAOImpl implements RendezVousDAO {
 
     @Override
     public RendezVous update(RendezVous rdv) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            enrichirAssociations(rdv);
-            InMemoryDataStore.rendezVous().put(rdv.getId(), rdv);
-            return rdv;
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_UPDATE)) {
             remplirParametres(ps, rdv);
@@ -244,10 +179,7 @@ public class RendezVousDAOImpl implements RendezVousDAO {
 
     @Override
     public boolean delete(Integer id) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.rendezVous().remove(id) != null;
-        }
-
+        if (id == null) return false;
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_DELETE)) {
             ps.setInt(1, id);

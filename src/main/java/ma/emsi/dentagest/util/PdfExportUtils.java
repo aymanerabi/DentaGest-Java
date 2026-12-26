@@ -27,8 +27,8 @@ import java.util.List;
 public final class PdfExportUtils {
 
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("dd/MM/yyyy");
-    private static final Color PRIMARY_COLOR = new Color(13, 110, 138);
-    private static final Color ACCENT_COLOR = new Color(235, 245, 248);
+    private static final Color PRIMARY_COLOR = new Color(15, 118, 110);
+    private static final Color ACCENT_COLOR = new Color(240, 253, 250);
     private static final Color DARK_TEXT = new Color(33, 37, 41);
 
     private PdfExportUtils() {

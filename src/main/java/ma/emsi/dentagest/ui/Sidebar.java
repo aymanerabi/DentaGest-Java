@@ -8,20 +8,19 @@ import javax.swing.*;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.geom.Ellipse2D;
 import java.awt.geom.RoundRectangle2D;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.function.BiConsumer;
 
 /**
- * Barre latérale de navigation partagée de DentaGest.
- * Calcule dynamiquement les initiales de l'avatar utilisateur connecté
- * (ex: {@code AY} pour Ayoub, {@code AD} pour Adam, {@code IB} pour Ibtissam).
+ * Barre latérale moderne de navigation pour DentaGest.
+ * Supporte la synchronisation programmatique de l'élément actif lors de la navigation inter-modules.
  */
 public class Sidebar extends JPanel {
 
-    private final List<NavButton> navButtons = new ArrayList<>();
+    private final Map<String, NavButton> navButtons = new LinkedHashMap<>();
+    private final Map<String, String> pageTitles = new LinkedHashMap<>();
     private final BiConsumer<String, String> onNavigate;
 
     public Sidebar(AuthentificationService authService,
@@ -32,10 +31,10 @@ public class Sidebar extends JPanel {
 
         setLayout(new BorderLayout(0, Theme.SPACE_LG));
         setBackground(Theme.CARD_BG);
-        setPreferredSize(new Dimension(236, 0));
+        setPreferredSize(new Dimension(244, 0));
         setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 0, 1, Theme.BORDER_COLOR),
-                BorderFactory.createEmptyBorder(18, 12, 16, 12)
+                BorderFactory.createEmptyBorder(20, 14, 16, 14)
         ));
 
         add(buildBrandHeader(), BorderLayout.NORTH);
@@ -44,43 +43,27 @@ public class Sidebar extends JPanel {
     }
 
     /**
-     * Calcule dynamiquement 2 initiales pertinentes à partir du nom/prénom (ou identifiant)
-     * de l'utilisateur connecté, qu'il possède un nom composé ou un prénom seul.
+     * Met à jour visuellement le bouton actif pour une carte donnée (navigation inter-modules).
      */
+    public String setActiveCard(String cardKey) {
+        navButtons.forEach((key, btn) -> btn.setActive(key.equals(cardKey)));
+        return pageTitles.getOrDefault(cardKey, "Tableau de bord");
+    }
+
     public static String computeInitials(Utilisateur u) {
-        if (u == null) {
-            return "DG";
-        }
+        if (u == null) return "DG";
         String nom = u.getNom() != null ? u.getNom().trim() : "";
         String prenom = u.getPrenom() != null ? u.getPrenom().trim() : "";
-
         if (!nom.isEmpty() && !prenom.isEmpty()) {
             return (nom.substring(0, 1) + prenom.substring(0, 1)).toUpperCase();
         }
-
-        String single = !nom.isEmpty() ? nom : prenom;
-        if (single.isEmpty() && u.getUsername() != null) {
-            single = u.getUsername().trim();
-        }
-        if (single.isEmpty()) {
-            return "DG";
-        }
-
-        String[] parts = single.split("[\\s\\-_]+");
-        if (parts.length >= 2 && !parts[0].isEmpty() && !parts[1].isEmpty()) {
-            return (parts[0].substring(0, 1) + parts[1].substring(0, 1)).toUpperCase();
-        }
-        String compact = single.replaceAll("[^\\p{L}\\p{N}]", "");
-        if (compact.length() >= 2) {
-            return compact.substring(0, 2).toUpperCase();
-        }
-        return compact.isEmpty() ? "DG" : compact.toUpperCase();
+        return AvatarCircle.extractInitials(!nom.isEmpty() ? nom : (!prenom.isEmpty() ? prenom : u.getUsername()));
     }
 
     private JPanel buildBrandHeader() {
-        JPanel brandBox = new JPanel(new BorderLayout(10, 0));
+        JPanel brandBox = new JPanel(new BorderLayout(11, 0));
         brandBox.setOpaque(false);
-        brandBox.setBorder(BorderFactory.createEmptyBorder(0, 6, 12, 6));
+        brandBox.setBorder(BorderFactory.createEmptyBorder(0, 6, 14, 6));
 
         JComponent logoMark = new JComponent() {
             @Override
@@ -88,21 +71,21 @@ public class Sidebar extends JPanel {
                 Graphics2D g2 = (Graphics2D) g.create();
                 Theme.enableAntialiasing(g2);
                 g2.setColor(Theme.PRIMARY);
-                g2.fill(new RoundRectangle2D.Float(0, 2, 30, 30, 8, 8));
+                g2.fill(new RoundRectangle2D.Float(0, 1, 34, 34, 10, 10));
                 g2.setColor(Color.WHITE);
-                g2.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-                g2.drawLine(15, 10, 15, 24);
-                g2.drawLine(8, 17, 22, 17);
+                g2.setStroke(new BasicStroke(2.1f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.drawLine(17, 10, 17, 26);
+                g2.drawLine(9, 18, 25, 18);
                 g2.dispose();
             }
         };
-        logoMark.setPreferredSize(new Dimension(30, 34));
+        logoMark.setPreferredSize(new Dimension(34, 36));
 
-        JPanel brandText = new JPanel(new GridLayout(2, 1, 0, 0));
+        JPanel brandText = new JPanel(new GridLayout(2, 1, 0, 1));
         brandText.setOpaque(false);
 
         JLabel lblBrand = new JLabel("DentaGest");
-        lblBrand.setFont(Theme.FONT_CARD_TITLE);
+        lblBrand.setFont(Theme.FONT_SECTION_TITLE.deriveFont(15.5f));
         lblBrand.setForeground(Theme.TEXT_DARK);
 
         JLabel lblEdition = new JLabel("Cabinet Dentaire");
@@ -122,6 +105,9 @@ public class Sidebar extends JPanel {
         navList.setOpaque(false);
         navList.setLayout(new BoxLayout(navList, BoxLayout.Y_AXIS));
 
+        navList.add(createSectionLabel("CLINIQUE"));
+        navList.add(Box.createVerticalStrut(6));
+
         addNavItem(navList, "Tableau de bord", VectorIcons.Type.DASHBOARD,
                 "DASHBOARD", "Tableau de bord", true);
         addNavItem(navList, "Dossiers patients", VectorIcons.Type.PATIENTS,
@@ -134,11 +120,14 @@ public class Sidebar extends JPanel {
                     "CONSULTATIONS", "Consultations & Documents PDF", false);
         }
 
+        navList.add(Box.createVerticalStrut(14));
+        navList.add(createSectionLabel("GESTION"));
+        navList.add(Box.createVerticalStrut(6));
+
         addNavItem(navList, "Facturation & Caisse", VectorIcons.Type.CAISSE,
                 "CAISSE", "Facturation & Caisse", false);
 
         if (utilisateurConnecte.getRole() == RoleUtilisateur.ADMINISTRATEUR) {
-            navList.add(Box.createVerticalStrut(12));
             addNavItem(navList, "Comptes & Sécurité", VectorIcons.Type.SHIELD,
                     "ADMIN", "Comptes & Sécurité", false);
         }
@@ -146,25 +135,34 @@ public class Sidebar extends JPanel {
         return navList;
     }
 
+    private JLabel createSectionLabel(String text) {
+        JLabel lbl = new JLabel(text);
+        lbl.setFont(Theme.FONT_SMALL_MEDIUM.deriveFont(10.5f));
+        lbl.setForeground(Theme.TEXT_MUTED);
+        lbl.setBorder(BorderFactory.createEmptyBorder(2, 12, 2, 12));
+        lbl.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return lbl;
+    }
+
     private void addNavItem(JPanel parent, String label, VectorIcons.Type iconType,
                             String cardKey, String pageTitle, boolean activeByDefault) {
         NavButton btn = new NavButton(label, iconType, activeByDefault);
         btn.setAlignmentX(Component.LEFT_ALIGNMENT);
-        btn.setMaximumSize(new Dimension(224, 38));
+        btn.setMaximumSize(new Dimension(224, 40));
         btn.addActionListener(e -> {
-            navButtons.forEach(b -> b.setActive(false));
-            btn.setActive(true);
+            setActiveCard(cardKey);
             if (onNavigate != null) {
                 onNavigate.accept(cardKey, pageTitle);
             }
         });
-        navButtons.add(btn);
+        navButtons.put(cardKey, btn);
+        pageTitles.put(cardKey, pageTitle);
         parent.add(btn);
         parent.add(Box.createVerticalStrut(4));
     }
 
     private JPanel buildUserFooter(Utilisateur utilisateurConnecte, Runnable onLogout) {
-        JPanel bottomBox = new JPanel(new BorderLayout(0, 10));
+        JPanel bottomBox = new JPanel(new BorderLayout(0, 12));
         bottomBox.setOpaque(false);
         bottomBox.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER_COLOR),
@@ -174,26 +172,7 @@ public class Sidebar extends JPanel {
         JPanel userRow = new JPanel(new BorderLayout(10, 0));
         userRow.setOpaque(false);
 
-        String initials = computeInitials(utilisateurConnecte);
-        JComponent avatar = new JComponent() {
-            @Override
-            protected void paintComponent(Graphics g) {
-                Graphics2D g2 = (Graphics2D) g.create();
-                Theme.enableAntialiasing(g2);
-                int size = Math.min(getWidth(), getHeight());
-                g2.setColor(Theme.PRIMARY);
-                g2.fill(new Ellipse2D.Float(0, 0, size, size));
-
-                g2.setFont(Theme.FONT_META_SEMIBOLD);
-                g2.setColor(Color.WHITE);
-                FontMetrics fm = g2.getFontMetrics();
-                int tx = (size - fm.stringWidth(initials)) / 2;
-                int ty = ((size - fm.getHeight()) / 2) + fm.getAscent();
-                g2.drawString(initials, tx, ty);
-                g2.dispose();
-            }
-        };
-        avatar.setPreferredSize(new Dimension(34, 34));
+        AvatarCircle avatar = new AvatarCircle(utilisateurConnecte.getNomComplet(), 36);
 
         JPanel userInfo = new JPanel(new GridLayout(2, 1, 0, 1));
         userInfo.setOpaque(false);
@@ -217,7 +196,7 @@ public class Sidebar extends JPanel {
                 "Déconnexion",
                 VectorIcons.Type.LOGOUT,
                 RoundedButton.Variant.SUBTLE
-        ).withFont(Theme.FONT_META).withCompactPadding(7, 12);
+        ).withFont(Theme.FONT_META_SEMIBOLD).withCompactPadding(7, 12);
         btnLogout.addActionListener(e -> {
             if (onLogout != null) {
                 onLogout.run();
@@ -244,7 +223,7 @@ public class Sidebar extends JPanel {
             setFocusPainted(false);
             setOpaque(false);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            setBorder(BorderFactory.createEmptyBorder(8, 12, 8, 12));
+            setBorder(BorderFactory.createEmptyBorder(9, 13, 9, 12));
             applyVisualState();
 
             addMouseListener(new MouseAdapter() {
@@ -270,9 +249,9 @@ public class Sidebar extends JPanel {
 
         private void applyVisualState() {
             setFont(active ? Theme.FONT_UI_SEMIBOLD : Theme.FONT_UI_MEDIUM);
-            Color fg = active ? Theme.PRIMARY : Theme.TEXT_MUTED;
+            Color fg = active ? Theme.PRIMARY : Theme.TEXT_SECONDARY;
             setForeground(fg);
-            setIcon(VectorIcons.of(iconType, 16, fg));
+            setIcon(VectorIcons.of(iconType, 16, active ? Theme.PRIMARY : Theme.TEXT_MUTED));
         }
 
         @Override
@@ -281,19 +260,17 @@ public class Sidebar extends JPanel {
             Theme.enableAntialiasing(g2);
 
             if (active) {
-                g2.setColor(Theme.SUBTLE_BG);
+                g2.setColor(Theme.PRIMARY_SOFT);
                 g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), Theme.RADIUS_MD, Theme.RADIUS_MD));
                 g2.setColor(Theme.PRIMARY);
-                g2.fill(new RoundRectangle2D.Float(0, 9, 3, getHeight() - 18, 3, 3));
+                g2.fill(new RoundRectangle2D.Float(0, 9, 3.5f, getHeight() - 18, 3, 3));
             } else if (hovered) {
-                g2.setColor(new Color(238, 242, 235, 175));
+                g2.setColor(Theme.SUBTLE_BG);
                 g2.fill(new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), Theme.RADIUS_MD, Theme.RADIUS_MD));
             }
 
             g2.dispose();
-            Graphics2D gText = (Graphics2D) g;
-            Theme.enableAntialiasing(gText);
-            super.paintComponent(gText);
+            super.paintComponent(g);
         }
     }
 }

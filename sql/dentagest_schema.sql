@@ -182,13 +182,15 @@ CREATE TABLE document_medical (
 -- =============================================================================
 
 -- 1. Utilisateurs (Mots de passe hachés via SHA2-256 :
---    adam / admin123
---    ayoub / dent123
---    ibtissam / sec123 )
+--    ayoub / admin123
+--    adam / dent123
+--    ibtissam / sec123
+--    aymane / aymane123 )
 INSERT INTO utilisateur (nom, prenom, cin, telephone, email, adresse, username, password_hash, role, specialite, numero_ordre, poste, prime, niveau_acces, actif) VALUES
-('ADAM', '', 'AB102030', '0661102030', 'adam@dentagest.ma', 'Bd Zerktouni, Casablanca', 'adam', SHA2('admin123', 256), 'ADMINISTRATEUR', NULL, NULL, NULL, 0.00, 3, TRUE),
-('AYOUB', '', 'BE445566', '0661445566', 'ayoub@dentagest.ma', 'Quartier Maarif, Casablanca', 'ayoub', SHA2('dent123', 256), 'DENTISTE', 'Chirurgie Dentaire & Implantologie', 'ONMD-1042', NULL, 0.00, 2, TRUE),
-('IBTISSAM', '', 'BH334455', '0663334455', 'ibtissam@dentagest.ma', '2 Mars, Casablanca', 'ibtissam', SHA2('sec123', 256), 'SECRETAIRE', NULL, NULL, 'Secrétaire Médicale Principale', 1200.00, 1, TRUE);
+('AYOUB', '', 'AB102030', '0661102030', 'ayoub@dentagest.ma', 'Bd Zerktouni, Casablanca', 'ayoub', SHA2('admin123', 256), 'ADMINISTRATEUR', NULL, NULL, NULL, 0.00, 3, TRUE),
+('ADAM', '', 'BE445566', '0661445566', 'adam@dentagest.ma', 'Quartier Maarif, Casablanca', 'adam', SHA2('dent123', 256), 'DENTISTE', 'Chirurgie Dentaire & Implantologie', 'ONMD-1042', NULL, 0.00, 2, TRUE),
+('IBTISSAM', '', 'BH334455', '0663334455', 'ibtissam@dentagest.ma', '2 Mars, Casablanca', 'ibtissam', SHA2('sec123', 256), 'SECRETAIRE', NULL, NULL, 'Secrétaire Médicale Principale', 1200.00, 1, TRUE),
+('AYMANE', '', 'AR778899', '0662778899', 'aymane@dentagest.ma', 'Agdal, Rabat', 'aymane', SHA2('aymane123', 256), 'ADMINISTRATEUR', NULL, NULL, NULL, 0.00, 3, TRUE);
 
 -- 2. Patients
 INSERT INTO patient (numero_dossier, nom, prenom, cin, date_naissance, sexe, telephone, email, adresse, groupe_sanguin, assurance, antecedents_medicaux, allergies, date_inscription) VALUES

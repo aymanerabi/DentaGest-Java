@@ -7,14 +7,11 @@ import ma.emsi.dentagest.util.DatabaseConnection;
 import java.sql.*;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Implémentation JDBC pure de {@link DocumentMedicalDAO} pour la gestion des
- * {@link Ordonnance} et {@link Certificat} utilisant exclusivement {@link PreparedStatement}.
+ * Implémentation JDBC pure de {@link DocumentMedicalDAO}.
  */
 public class DocumentMedicalDAOImpl implements DocumentMedicalDAO {
 
@@ -25,9 +22,13 @@ public class DocumentMedicalDAOImpl implements DocumentMedicalDAO {
             """;
 
     private static final String SQL_SELECT_BY_ID = "SELECT * FROM document_medical WHERE id = ?";
-    private static final String SQL_SELECT_BY_CONSULTATION = "SELECT * FROM document_medical WHERE consultation_id = ? ORDER BY date_emission DESC";
-    private static final String SQL_SELECT_BY_PATIENT = "SELECT * FROM document_medical WHERE patient_id = ? ORDER BY date_emission DESC";
-    private static final String SQL_SELECT_ALL = "SELECT * FROM document_medical ORDER BY date_emission DESC";
+    private static final String SQL_SELECT_BY_CONSULTATION = "SELECT * FROM document_medical WHERE consultation_id = ? ORDER BY date_emission DESC, id DESC";
+    private static final String SQL_SELECT_BY_PATIENT = "SELECT * FROM document_medical WHERE patient_id = ? ORDER BY date_emission DESC, id DESC";
+    private static final String SQL_SELECT_ALL = "SELECT * FROM document_medical ORDER BY date_emission DESC, id DESC";
+    private static final String SQL_UPDATE = """
+            UPDATE document_medical SET contenu_prescriptions = ?, jours_repos = ?, motif_certificat = ?, chemin_pdf = ?
+            WHERE id = ?
+            """;
     private static final String SQL_DELETE = "DELETE FROM document_medical WHERE id = ?";
 
     private final PatientDAO patientDAO = new PatientDAOImpl();
@@ -35,15 +36,6 @@ public class DocumentMedicalDAOImpl implements DocumentMedicalDAO {
 
     @Override
     public DocumentMedical create(DocumentMedical doc) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            if (doc.getId() == null) {
-                doc.setId(InMemoryDataStore.nextDocId());
-            }
-            enrichirAssociations(doc);
-            InMemoryDataStore.documents().put(doc.getId(), doc);
-            return doc;
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_INSERT, Statement.RETURN_GENERATED_KEYS)) {
             ps.setInt(1, doc.getConsultationId());
@@ -83,12 +75,6 @@ public class DocumentMedicalDAOImpl implements DocumentMedicalDAO {
     @Override
     public Optional<DocumentMedical> findById(Integer id) {
         if (id == null) return Optional.empty();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            DocumentMedical doc = InMemoryDataStore.documents().get(id);
-            if (doc != null) enrichirAssociations(doc);
-            return Optional.ofNullable(doc);
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_ID)) {
             ps.setInt(1, id);
@@ -106,14 +92,6 @@ public class DocumentMedicalDAOImpl implements DocumentMedicalDAO {
     @Override
     public List<DocumentMedical> findByConsultationId(Integer consultationId) {
         if (consultationId == null) return List.of();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.documents().values().stream()
-                    .filter(d -> Objects.equals(d.getConsultationId(), consultationId))
-                    .peek(this::enrichirAssociations)
-                    .sorted(Comparator.comparing(DocumentMedical::getDateEmission).reversed())
-                    .toList();
-        }
-
         List<DocumentMedical> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_CONSULTATION)) {
@@ -132,14 +110,6 @@ public class DocumentMedicalDAOImpl implements DocumentMedicalDAO {
     @Override
     public List<DocumentMedical> findByPatientId(Integer patientId) {
         if (patientId == null) return List.of();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.documents().values().stream()
-                    .filter(d -> Objects.equals(d.getPatientId(), patientId))
-                    .peek(this::enrichirAssociations)
-                    .sorted(Comparator.comparing(DocumentMedical::getDateEmission).reversed())
-                    .toList();
-        }
-
         List<DocumentMedical> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_PATIENT)) {
@@ -157,13 +127,6 @@ public class DocumentMedicalDAOImpl implements DocumentMedicalDAO {
 
     @Override
     public List<DocumentMedical> findAll() {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            List<DocumentMedical> list = new ArrayList<>(InMemoryDataStore.documents().values());
-            list.forEach(this::enrichirAssociations);
-            list.sort(Comparator.comparing(DocumentMedical::getDateEmission).reversed());
-            return list;
-        }
-
         List<DocumentMedical> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL);
@@ -179,18 +142,33 @@ public class DocumentMedicalDAOImpl implements DocumentMedicalDAO {
 
     @Override
     public DocumentMedical update(DocumentMedical entity) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            InMemoryDataStore.documents().put(entity.getId(), entity);
+        try (Connection conn = DatabaseConnection.getConnection();
+             PreparedStatement ps = conn.prepareStatement(SQL_UPDATE)) {
+            if (entity instanceof Ordonnance ord) {
+                ps.setString(1, ord.getContenuPrescriptions());
+                ps.setInt(2, 0);
+                ps.setNull(3, Types.VARCHAR);
+            } else if (entity instanceof Certificat cert) {
+                ps.setNull(1, Types.VARCHAR);
+                ps.setInt(2, cert.getJoursRepos());
+                ps.setString(3, cert.getMotifCertificat());
+            } else {
+                ps.setNull(1, Types.VARCHAR);
+                ps.setInt(2, 0);
+                ps.setNull(3, Types.VARCHAR);
+            }
+            ps.setString(4, entity.getCheminPdf());
+            ps.setInt(5, entity.getId());
+            ps.executeUpdate();
+            return entity;
+        } catch (SQLException e) {
+            throw new DataAccessException("Erreur lors de la mise à jour du document #" + entity.getId(), e);
         }
-        return entity;
     }
 
     @Override
     public boolean delete(Integer id) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.documents().remove(id) != null;
-        }
-
+        if (id == null) return false;
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_DELETE)) {
             ps.setInt(1, id);

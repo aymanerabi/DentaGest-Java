@@ -13,18 +13,22 @@ import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.io.File;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
+import java.util.*;
 import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * Interface de Facturation et de Suivi Financier (Caisse).
- * Émission des factures, encaissement atomique JDBC et exportation PDF via {@link SwingWorker}.
+ * Interface moderne de Facturation et de Caisse :
+ * - 3 indicateurs KPI avec taux de recouvrement réel
+ * - Bascule segmentée Factures / Journal des encaissements (tableaux pleine hauteur sans empilement)
+ * - Tiroir latéral d'encaissement transactionnel JDBC avec progression visuelle, historique des paiements de la facture,
+ *   référence générée dynamiquement, export PDF ouvrable et annulation réelle.
  */
 public class CaissePanel extends JPanel {
 
-    private static final DateTimeFormatter FORMAT_DT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
+    private static final DateTimeFormatter FMT_DT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
 
     private final CaisseService caisseService = new CaisseService();
     private final ConsultationService consultationService = new ConsultationService();
@@ -33,11 +37,25 @@ public class CaissePanel extends JPanel {
     private final Runnable onDataChangedCallback;
 
     private final JLabel lblTotalFacture = new JLabel("0.00 MAD");
+    private final JLabel lblTotalFactureMeta = new JLabel("0 facture émise");
     private final JLabel lblTotalEncaisse = new JLabel("0.00 MAD");
+    private final JLabel lblTotalEncaisseMeta = new JLabel("Taux de recouvrement : 0 %");
     private final JLabel lblTotalReste = new JLabel("0.00 MAD");
+    private final JLabel lblTotalResteMeta = new JLabel("Soldes en attente");
+
+    private final SegmentedControl viewSwitch = new SegmentedControl("Factures", "Journal des encaissements");
+    private final RoundedTextField txtRecherche = new RoundedTextField(20)
+            .withPlaceholder("N° facture, patient, référence...")
+            .withLeadingIcon(VectorIcons.of(VectorIcons.Type.SEARCH, 14, Theme.TEXT_MUTED))
+            .withClearButton(true);
+    private final JComboBox<String> cbFiltreStatut = new JComboBox<>(
+            new String[]{"Tous statuts", "NON_PAYEE", "PARTIELLEMENT_PAYEE", "PAYEE", "ANNULEE"});
+
+    private final CardLayout centerCards = new CardLayout();
+    private final JPanel centerDeck = new JPanel(centerCards);
 
     private final DefaultTableModel modelFactures = new DefaultTableModel(
-            new String[]{"ID", "N° Facture", "Date", "Patient", "Montant total", "Payé", "Reste à payer", "Statut"}, 0) {
+            new String[]{"N° Facture", "Date", "Patient", "Total", "Payé", "Reste", "Statut"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -46,7 +64,7 @@ public class CaissePanel extends JPanel {
     private final JTable tableFactures = new JTable(modelFactures);
 
     private final DefaultTableModel modelPaiements = new DefaultTableModel(
-            new String[]{"ID", "Facture", "Date encaissement", "Montant", "Mode de règlement", "Référence"}, 0) {
+            new String[]{"Facture", "Patient", "Date encaissement", "Mode", "Référence", "Montant"}, 0) {
         @Override
         public boolean isCellEditable(int row, int column) {
             return false;
@@ -54,317 +72,497 @@ public class CaissePanel extends JPanel {
     };
     private final JTable tablePaiements = new JTable(modelPaiements);
 
-    private final JComboBox<Consultation> cbConsultationsAFacturer = new JComboBox<>();
-    private final JLabel lblFactureSelectionnee = new JLabel("Aucune facture sélectionnée");
-    private final JTextField txtMontantPaiement = new JTextField("500.00");
-    private final JComboBox<ModePaiement> cbModePaiement = new JComboBox<>(ModePaiement.values());
-    private final JTextField txtReferenceTransaction = new JTextField("ENC-2026-01");
+    private final RoundedPanel detailDrawer = new RoundedPanel(new BorderLayout(), Theme.RADIUS_LG, Theme.CARD_BG, Theme.BORDER_COLOR);
+    private final JPanel facturesWorkspace = new JPanel(new BorderLayout(16, 0));
 
     private List<Facture> cacheFactures = new ArrayList<>();
-    private Facture factureSelectionnee = null;
+    private List<Facture> filteredFactures = new ArrayList<>();
+    private List<Paiement> cachePaiements = new ArrayList<>();
+    private List<Consultation> cacheConsultations = new ArrayList<>();
+    private Facture selectedFacture = null;
 
     public CaissePanel(Consumer<String> statusLogger, Runnable onDataChangedCallback) {
         this.statusLogger = statusLogger;
         this.onDataChangedCallback = onDataChangedCallback;
 
-        setLayout(new BorderLayout(14, 14));
-        setBackground(UITheme.BG_LIGHT);
-        setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
+        setLayout(new BorderLayout(0, 14));
+        setBackground(Theme.BG_LIGHT);
+        setBorder(Theme.createPageBorder());
 
         initialiserInterface();
         rechargerDonneesCaisse();
     }
 
     private void initialiserInterface() {
-        JPanel kpiRow = new JPanel(new GridLayout(1, 3, 14, 14));
+        // 1. Bandeau 3 KPI + Toolbar
+        JPanel northStack = new JPanel(new BorderLayout(0, 14));
+        northStack.setOpaque(false);
+
+        JPanel kpiRow = new JPanel(new GridLayout(1, 3, 14, 0));
         kpiRow.setOpaque(false);
-        kpiRow.add(UITheme.creerCarteKpi("Total facturé", lblTotalFacture, "Ensemble des factures émises", UITheme.PRIMARY));
-        kpiRow.add(UITheme.creerCarteKpi("Solde encaissé", lblTotalEncaisse, "Espèces, Cartes, Chèques, Virements", UITheme.SUCCESS));
-        kpiRow.add(UITheme.creerCarteKpi("Reste à recouvrer", lblTotalReste, "Soldes patients en attente", UITheme.WARNING));
-        add(kpiRow, BorderLayout.NORTH);
+        kpiRow.add(Theme.createKpiCard("Total facturé", lblTotalFacture, lblTotalFactureMeta, VectorIcons.Type.CAISSE, Theme.PRIMARY));
+        kpiRow.add(Theme.createKpiCard("Total encaissé", lblTotalEncaisse, lblTotalEncaisseMeta, VectorIcons.Type.CHECK, Theme.SUCCESS));
+        kpiRow.add(Theme.createKpiCard("Reste à recouvrer", lblTotalReste, lblTotalResteMeta, VectorIcons.Type.ALERT, Theme.WARNING));
 
-        JPanel tablesPanel = new JPanel(new GridLayout(2, 1, 14, 14));
-        tablesPanel.setOpaque(false);
+        RoundedPanel toolbar = new RoundedPanel(new BorderLayout(12, 0), Theme.RADIUS_LG, Theme.CARD_BG, Theme.BORDER_COLOR);
+        toolbar.setBorder(BorderFactory.createEmptyBorder(10, 14, 10, 14));
 
-        UITheme.styliserTable(tableFactures);
-        tableFactures.getColumnModel().getColumn(0).setMaxWidth(45);
-        JScrollPane scrollFactures = new JScrollPane(tableFactures);
-        scrollFactures.setBorder(null);
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        left.setOpaque(false);
+        txtRecherche.setPreferredSize(new Dimension(220, 34));
+        cbFiltreStatut.setPreferredSize(new Dimension(150, 34));
+        left.add(viewSwitch);
+        left.add(txtRecherche);
+        left.add(cbFiltreStatut);
 
-        JPanel cardFactures = UITheme.creerCarteSection(
+        RoundedButton btnEmettre = new RoundedButton("Émettre une facture", VectorIcons.Type.PLUS, RoundedButton.Variant.PRIMARY)
+                .withCompactPadding(7, 15);
+        btnEmettre.addActionListener(e -> ouvrirDialogueEmissionFacture());
+
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        right.setOpaque(false);
+        right.add(btnEmettre);
+
+        toolbar.add(left, BorderLayout.CENTER);
+        toolbar.add(right, BorderLayout.EAST);
+
+        northStack.add(kpiRow, BorderLayout.NORTH);
+        northStack.add(toolbar, BorderLayout.SOUTH);
+        add(northStack, BorderLayout.NORTH);
+
+        // 2. Vue Factures (tableau plein écran + tiroir contextuel encaissement)
+        Theme.styleTable(tableFactures);
+        tableFactures.setAutoResizeMode(JTable.AUTO_RESIZE_SUBSEQUENT_COLUMNS);
+        int[] fPrefs = {120, 118, 195, 102, 102, 102, 162};
+        int[] fMins = {105, 105, 145, 90, 90, 90, 152};
+        for (int i = 0; i < fPrefs.length; i++) {
+            var col = tableFactures.getColumnModel().getColumn(i);
+            col.setPreferredWidth(fPrefs[i]);
+            col.setMinWidth(fMins[i]);
+        }
+
+        RoundedPanel facturesCard = Theme.createSectionCard(
                 "Factures patients",
-                "Sélectionnez une facture pour enregistrer un règlement ou l'exporter en PDF",
-                scrollFactures,
+                "Cliquez sur une facture pour encaisser un règlement ou exporter le PDF",
+                Theme.createScrollPane(tableFactures),
                 null
         );
 
-        UITheme.styliserTable(tablePaiements);
-        tablePaiements.getColumnModel().getColumn(0).setMaxWidth(45);
-        JScrollPane scrollPaiements = new JScrollPane(tablePaiements);
-        scrollPaiements.setBorder(null);
+        detailDrawer.setPreferredSize(new Dimension(375, 0));
+        detailDrawer.setVisible(false);
 
-        JPanel cardPaiements = UITheme.creerCarteSection(
+        facturesWorkspace.setOpaque(false);
+        facturesWorkspace.add(facturesCard, BorderLayout.CENTER);
+        facturesWorkspace.add(detailDrawer, BorderLayout.EAST);
+
+        // 3. Vue Journal des encaissements (plein écran, pleine hauteur)
+        Theme.styleTable(tablePaiements);
+        tablePaiements.setAutoResizeMode(JTable.AUTO_RESIZE_SUBSEQUENT_COLUMNS);
+        int[] pPrefs = {130, 210, 135, 140, 165, 120};
+        for (int i = 0; i < pPrefs.length; i++) {
+            tablePaiements.getColumnModel().getColumn(i).setPreferredWidth(pPrefs[i]);
+        }
+
+        RoundedPanel paiementsCard = Theme.createSectionCard(
                 "Journal des encaissements",
-                "Historique chronologique des règlements enregistrés en caisse",
-                scrollPaiements,
+                "Historique chronologique complet des règlements enregistrés en caisse",
+                Theme.createScrollPane(tablePaiements),
                 null
         );
 
-        tablesPanel.add(cardFactures);
-        tablesPanel.add(cardPaiements);
+        centerDeck.setOpaque(false);
+        centerDeck.add(facturesWorkspace, "FACTURES");
+        centerDeck.add(paiementsCard, "PAIEMENTS");
+        add(centerDeck, BorderLayout.CENTER);
 
-        JPanel actionsPanel = construirePanneauEncaissement();
-
-        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, tablesPanel, actionsPanel);
-        split.setResizeWeight(0.65);
-        split.setBorder(null);
-        split.setOpaque(false);
-        add(split, BorderLayout.CENTER);
+        // Événements
+        viewSwitch.addSelectionListener(idx -> {
+            cbFiltreStatut.setVisible(idx == 0);
+            centerCards.show(centerDeck, idx == 0 ? "FACTURES" : "PAIEMENTS");
+        });
+        Theme.onTextChanged(txtRecherche, this::appliquerFiltres);
+        cbFiltreStatut.addActionListener(e -> appliquerFiltres());
 
         tableFactures.getSelectionModel().addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting() && tableFactures.getSelectedRow() >= 0) {
-                Integer id = (Integer) modelFactures.getValueAt(tableFactures.getSelectedRow(), 0);
-                cacheFactures.stream()
-                        .filter(f -> f.getId().equals(id))
-                        .findFirst()
-                        .ifPresent(this::selectionnerFacture);
+            if (!e.getValueIsAdjusting()) {
+                int row = tableFactures.getSelectedRow();
+                if (row >= 0 && row < filteredFactures.size()) {
+                    ouvrirTiroirFacture(filteredFactures.get(row));
+                }
             }
         });
     }
 
-    private JPanel construirePanneauEncaissement() {
-        JPanel container = new JPanel(new GridLayout(2, 1, 14, 14));
-        container.setOpaque(false);
-
-        // Carte 1 : Émission de facture
-        JPanel emissionBody = new JPanel(new GridBagLayout());
-        emissionBody.setBackground(Color.WHITE);
-        emissionBody.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(6, 4, 6, 4);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.weightx = 1.0;
-        gbc.gridx = 0;
-
-        gbc.gridy = 0;
-        emissionBody.add(UITheme.creerLabelChamp("Consultation clinique à facturer"), gbc);
-        gbc.gridy = 1;
-        emissionBody.add(cbConsultationsAFacturer, gbc);
-
-        JPanel emissionFooter = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
-        JButton btnExporterFacturePdf = UITheme.creerBoutonAvecIcone("Facture PDF", VectorIcons.Type.PDF, UITheme.TEXT_MUTED);
-        JButton btnGenererFacture = UITheme.creerBoutonAvecIcone("Émettre la facture", VectorIcons.Type.PLUS, UITheme.PRIMARY);
-        btnExporterFacturePdf.addActionListener(e -> exporterFacturePdfAsynchrone());
-        btnGenererFacture.addActionListener(e -> emettreNouvelleFacture());
-        emissionFooter.add(btnExporterFacturePdf);
-        emissionFooter.add(btnGenererFacture);
-
-        JPanel cardEmission = UITheme.creerCarteSection(
-                "Émission de facture",
-                "Calcul automatique du total à partir des actes réalisés",
-                emissionBody,
-                emissionFooter
-        );
-
-        // Carte 2 : Encaissement transactionnel JDBC
-        JPanel paiementBody = new JPanel(new GridBagLayout());
-        paiementBody.setBackground(Color.WHITE);
-        paiementBody.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
-
-        GridBagConstraints gp = new GridBagConstraints();
-        gp.insets = new Insets(6, 4, 6, 4);
-        gp.fill = GridBagConstraints.HORIZONTAL;
-        gp.weightx = 1.0;
-
-        lblFactureSelectionnee.setFont(UITheme.FONT_BOLD);
-        lblFactureSelectionnee.setForeground(UITheme.PRIMARY);
-
-        gp.gridx = 0;
-        gp.gridy = 0;
-        gp.gridwidth = 2;
-        paiementBody.add(lblFactureSelectionnee, gp);
-
-        gp.gridwidth = 1;
-        gp.gridy = 1;
-        gp.weightx = 0.4;
-        paiementBody.add(UITheme.creerLabelObligatoire("Montant (MAD)"), gp);
-        gp.gridx = 1;
-        gp.weightx = 0.6;
-        txtMontantPaiement.setBorder(UITheme.bordureChampNormal());
-        paiementBody.add(txtMontantPaiement, gp);
-
-        gp.gridx = 0;
-        gp.gridy = 2;
-        gp.weightx = 0.4;
-        paiementBody.add(UITheme.creerLabelObligatoire("Mode de règlement"), gp);
-        gp.gridx = 1;
-        gp.weightx = 0.6;
-        paiementBody.add(cbModePaiement, gp);
-
-        gp.gridx = 0;
-        gp.gridy = 3;
-        gp.weightx = 0.4;
-        paiementBody.add(UITheme.creerLabelChamp("Référence pièce"), gp);
-        gp.gridx = 1;
-        gp.weightx = 0.6;
-        txtReferenceTransaction.setBorder(UITheme.bordureChampNormal());
-        paiementBody.add(txtReferenceTransaction, gp);
-
-        JPanel paiementFooter = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-        JButton btnValiderPaiement = UITheme.creerBoutonAvecIcone(
-                "Enregistrer l'encaissement", VectorIcons.Type.CHECK, UITheme.PRIMARY);
-        btnValiderPaiement.addActionListener(e -> enregistrerPaiementTransactionnel());
-        paiementFooter.add(btnValiderPaiement);
-
-        JPanel cardPaiement = UITheme.creerCarteSection(
-                "Encaissement patient",
-                "Opération enregistrée dans une transaction JDBC atomique unique",
-                paiementBody,
-                paiementFooter
-        );
-
-        container.add(cardEmission);
-        container.add(cardPaiement);
-        return container;
+    public void selectionnerFactureParId(Integer factureId) {
+        viewSwitch.setSelectedIndex(0, true);
+        rechargerDonneesCaisse(factureId);
     }
 
-    public final void rechargerDonneesCaisse() {
-        SwingWorker<Void, Void> worker = new SwingWorker<>() {
-            private List<Consultation> consultations;
-            private List<Paiement> paiements;
-            private BigDecimal totalFacture;
-            private BigDecimal totalEncaisse;
-            private BigDecimal totalReste;
+    private void ouvrirTiroirFacture(Facture f) {
+        this.selectedFacture = f;
+        detailDrawer.removeAll();
 
-            @Override
-            protected Void doInBackground() {
-                cacheFactures = caisseService.listerToutesLesFactures();
-                consultations = consultationService.listerToutesLesConsultations();
-                paiements = caisseService.listerTousLesPaiements();
-                totalFacture = statistiquesService.calculerChiffreAffairesTotal();
-                totalEncaisse = statistiquesService.calculerTotalEncaisse();
-                totalReste = statistiquesService.calculerTotalResteARecouvrer();
-                return null;
+        List<Paiement> paiementsFacture = caisseService.listerPaiementsParFacture(f.getId());
+
+        JPanel content = new JPanel();
+        content.setOpaque(false);
+        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+        content.setBorder(BorderFactory.createEmptyBorder(16, 18, 16, 18));
+
+        // En-tête facture
+        JPanel top = new JPanel(new BorderLayout(10, 0));
+        top.setOpaque(false);
+        top.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        String patName = f.getPatient() != null ? f.getPatient().getNomComplet() : "Patient #" + f.getPatientId();
+        JPanel titles = new JPanel(new GridLayout(2, 1, 0, 2));
+        titles.setOpaque(false);
+        JLabel lblNum = new JLabel(f.getNumeroFacture());
+        lblNum.setFont(Theme.FONT_SECTION_TITLE.deriveFont(15.5f));
+        lblNum.setForeground(Theme.TEXT_DARK);
+        JLabel lblPat = new JLabel(patName + " · " + (f.getDateFacture() != null ? f.getDateFacture().format(FMT_DT) : ""));
+        lblPat.setFont(Theme.FONT_SMALL);
+        lblPat.setForeground(Theme.TEXT_MUTED);
+        titles.add(lblNum);
+        titles.add(lblPat);
+
+        RoundedButton btnClose = new RoundedButton("", VectorIcons.Type.CLOSE, RoundedButton.Variant.GHOST)
+                .withCompactPadding(5, 7);
+        btnClose.addActionListener(e -> fermerTiroir());
+
+        top.add(titles, BorderLayout.CENTER);
+        top.add(btnClose, BorderLayout.EAST);
+        content.add(top);
+        content.add(Box.createVerticalStrut(10));
+
+        // Statut + Progression de paiement
+        JPanel statusRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        statusRow.setOpaque(false);
+        statusRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        PillBadge.Tone tone = switch (f.getStatut()) {
+            case PAYEE -> PillBadge.Tone.SUCCESS;
+            case PARTIELLEMENT_PAYEE -> PillBadge.Tone.WARNING;
+            case NON_PAYEE, ANNULEE -> PillBadge.Tone.DANGER;
+        };
+        statusRow.add(new PillBadge(f.getStatut().getLibelle(), tone, true));
+        content.add(statusRow);
+        content.add(Box.createVerticalStrut(12));
+
+        // Carte résumé montants + barre de progression
+        RoundedPanel summary = new RoundedPanel(new BorderLayout(0, 8), Theme.RADIUS_MD, Theme.BG_LIGHT, Theme.BORDER_COLOR);
+        summary.setBorder(BorderFactory.createEmptyBorder(11, 14, 11, 14));
+        summary.setAlignmentX(Component.LEFT_ALIGNMENT);
+        summary.setMaximumSize(new Dimension(Integer.MAX_VALUE, 96));
+
+        JPanel nums = new JPanel(new GridLayout(1, 3, 8, 0));
+        nums.setOpaque(false);
+        nums.add(makeMiniStat("Total", Theme.formatMoney(f.getMontantTotal()), Theme.TEXT_DARK));
+        nums.add(makeMiniStat("Payé", Theme.formatMoney(f.getMontantPaye()), Theme.SUCCESS));
+        nums.add(makeMiniStat("Reste", Theme.formatMoney(f.getResteAPayer()),
+                f.getResteAPayer().compareTo(BigDecimal.ZERO) > 0 ? Theme.WARNING : Theme.TEXT_MUTED));
+
+        int pct = 0;
+        if (f.getMontantTotal().compareTo(BigDecimal.ZERO) > 0) {
+            pct = f.getMontantPaye().multiply(BigDecimal.valueOf(100))
+                    .divide(f.getMontantTotal(), 0, RoundingMode.HALF_UP).intValue();
+        }
+        JProgressBar progress = new JProgressBar(0, 100);
+        progress.setValue(Math.min(100, Math.max(0, pct)));
+        progress.setPreferredSize(new Dimension(0, 7));
+        progress.setForeground(f.getStatut() == StatutFacture.PAYEE ? Theme.SUCCESS : Theme.PRIMARY);
+        progress.setBackground(Theme.BORDER_COLOR);
+        progress.setBorderPainted(false);
+
+        summary.add(nums, BorderLayout.CENTER);
+        summary.add(progress, BorderLayout.SOUTH);
+        content.add(summary);
+        content.add(Box.createVerticalStrut(14));
+
+        // Formulaire d'encaissement si solde restant > 0 et non annulée
+        if (f.getStatut() != StatutFacture.ANNULEE && f.getResteAPayer().compareTo(BigDecimal.ZERO) > 0) {
+            JLabel lblEncTitle = new JLabel("Enregistrer un règlement (Transaction JDBC)");
+            lblEncTitle.setFont(Theme.FONT_UI_SEMIBOLD);
+            lblEncTitle.setForeground(Theme.TEXT_DARK);
+            lblEncTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+            content.add(lblEncTitle);
+            content.add(Box.createVerticalStrut(8));
+
+            RoundedTextField txtMontant = new RoundedTextField(f.getResteAPayer().toString());
+            txtMontant.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+            txtMontant.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+            JComboBox<ModePaiement> cbMode = new JComboBox<>(ModePaiement.values());
+            cbMode.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+            cbMode.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+            RoundedTextField txtRef = new RoundedTextField(CaisseService.genererReferencePaiement(ModePaiement.ESPECES));
+            txtRef.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+            txtRef.setAlignmentX(Component.LEFT_ALIGNMENT);
+            cbMode.addActionListener(e -> txtRef.setText(CaisseService.genererReferencePaiement((ModePaiement) cbMode.getSelectedItem())));
+
+            // Raccourcis 50% / Solde intégral
+            JPanel quickChips = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            quickChips.setOpaque(false);
+            quickChips.setAlignmentX(Component.LEFT_ALIGNMENT);
+            BigDecimal half = f.getResteAPayer().divide(BigDecimal.valueOf(2), 2, RoundingMode.HALF_UP);
+            RoundedButton btnHalf = new RoundedButton("50 % (" + half + ")", RoundedButton.Variant.SUBTLE)
+                    .withFont(Theme.FONT_SMALL_MEDIUM).withCompactPadding(3, 8);
+            btnHalf.addActionListener(e -> txtMontant.setText(half.toString()));
+            RoundedButton btnFull = new RoundedButton("Solde complet", RoundedButton.Variant.SOFT_PRIMARY)
+                    .withFont(Theme.FONT_SMALL_MEDIUM).withCompactPadding(3, 8);
+            btnFull.addActionListener(e -> txtMontant.setText(f.getResteAPayer().toString()));
+            quickChips.add(btnHalf);
+            quickChips.add(btnFull);
+
+            content.add(alignLeft(Theme.createFormLabel("Montant à encaisser (MAD)")));
+            content.add(Box.createVerticalStrut(4));
+            content.add(txtMontant);
+            content.add(Box.createVerticalStrut(5));
+            content.add(quickChips);
+            content.add(Box.createVerticalStrut(9));
+            content.add(alignLeft(Theme.createFormLabel("Mode de règlement")));
+            content.add(Box.createVerticalStrut(4));
+            content.add(cbMode);
+            content.add(Box.createVerticalStrut(9));
+            content.add(alignLeft(Theme.createFormLabel("Référence pièce")));
+            content.add(Box.createVerticalStrut(4));
+            content.add(txtRef);
+            content.add(Box.createVerticalStrut(12));
+
+            RoundedButton btnValider = new RoundedButton("Encaisser le règlement", VectorIcons.Type.CHECK, RoundedButton.Variant.PRIMARY);
+            btnValider.setAlignmentX(Component.LEFT_ALIGNMENT);
+            btnValider.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+            btnValider.addActionListener(e -> encaisserPaiement(f, txtMontant, cbMode, txtRef));
+            content.add(btnValider);
+            content.add(Box.createVerticalStrut(16));
+        }
+
+        // Historique réel des règlements de cette facture
+        JLabel lblHist = new JLabel("Règlements enregistrés (" + paiementsFacture.size() + ")");
+        lblHist.setFont(Theme.FONT_UI_SEMIBOLD);
+        lblHist.setForeground(Theme.TEXT_DARK);
+        lblHist.setAlignmentX(Component.LEFT_ALIGNMENT);
+        content.add(lblHist);
+        content.add(Box.createVerticalStrut(8));
+
+        if (paiementsFacture.isEmpty()) {
+            JLabel none = new JLabel("Aucun règlement encaissé pour le moment.");
+            none.setFont(Theme.FONT_SMALL);
+            none.setForeground(Theme.TEXT_MUTED);
+            none.setAlignmentX(Component.LEFT_ALIGNMENT);
+            content.add(none);
+        } else {
+            for (Paiement p : paiementsFacture) {
+                RoundedPanel pRow = new RoundedPanel(new BorderLayout(8, 2), Theme.RADIUS_SM, Theme.BG_LIGHT, Theme.BORDER_COLOR);
+                pRow.setBorder(BorderFactory.createEmptyBorder(7, 10, 7, 10));
+                pRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+                pRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 52));
+
+                JLabel l1 = new JLabel(Theme.formatMoney(p.getMontant()) + " · " + p.getModePaiement().getLibelle());
+                l1.setFont(Theme.FONT_META_SEMIBOLD);
+                l1.setForeground(Theme.TEXT_DARK);
+                JLabel l2 = new JLabel((p.getDatePaiement() != null ? p.getDatePaiement().format(FMT_DT) : "")
+                        + " · Réf. " + p.getReferenceTransaction());
+                l2.setFont(Theme.FONT_SMALL);
+                l2.setForeground(Theme.TEXT_MUTED);
+                pRow.add(l1, BorderLayout.NORTH);
+                pRow.add(l2, BorderLayout.SOUTH);
+                content.add(pRow);
+                content.add(Box.createVerticalStrut(6));
             }
+        }
 
+        content.add(Box.createVerticalGlue());
+
+        // Footer du tiroir : PDF + Annuler
+        JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        footer.setOpaque(false);
+        footer.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER_COLOR),
+                BorderFactory.createEmptyBorder(10, 14, 10, 14)
+        ));
+
+        if (f.getStatut() == StatutFacture.NON_PAYEE) {
+            RoundedButton btnAnnuler = new RoundedButton("Annuler facture", VectorIcons.Type.BAN, RoundedButton.Variant.DANGER)
+                    .withFont(Theme.FONT_META_SEMIBOLD).withCompactPadding(6, 10);
+            btnAnnuler.addActionListener(e -> annulerFacture(f));
+            footer.add(btnAnnuler);
+        }
+
+        RoundedButton btnPdf = new RoundedButton("Exporter PDF", VectorIcons.Type.PDF, RoundedButton.Variant.SECONDARY)
+                .withFont(Theme.FONT_META_SEMIBOLD).withCompactPadding(6, 12);
+        btnPdf.addActionListener(e -> exporterFacturePdfAsynchrone(f));
+        footer.add(btnPdf);
+
+        detailDrawer.add(Theme.createScrollPane(content), BorderLayout.CENTER);
+        detailDrawer.add(footer, BorderLayout.SOUTH);
+        detailDrawer.setVisible(true);
+        facturesWorkspace.revalidate();
+        facturesWorkspace.repaint();
+    }
+
+    private JPanel makeMiniStat(String label, String value, Color fg) {
+        JPanel p = new JPanel(new GridLayout(2, 1, 0, 2));
+        p.setOpaque(false);
+        JLabel k = new JLabel(label);
+        k.setFont(Theme.FONT_SMALL);
+        k.setForeground(Theme.TEXT_MUTED);
+        JLabel v = new JLabel(value);
+        v.setFont(Theme.FONT_META_SEMIBOLD);
+        v.setForeground(fg);
+        p.add(k);
+        p.add(v);
+        return p;
+    }
+
+    private JComponent alignLeft(JComponent c) {
+        c.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return c;
+    }
+
+    private void fermerTiroir() {
+        selectedFacture = null;
+        tableFactures.clearSelection();
+        detailDrawer.setVisible(false);
+        facturesWorkspace.revalidate();
+        facturesWorkspace.repaint();
+    }
+
+    private void ouvrirDialogueEmissionFacture() {
+        List<Consultation> nonFacturees = caisseService.listerConsultationsNonFacturees(cacheConsultations);
+        if (nonFacturees.isEmpty()) {
+            JOptionPane.showMessageDialog(this,
+                    "Toutes les consultations enregistrées disposent déjà d'une facture.\n"
+                            + "Enregistrez d'abord une nouvelle consultation clinique pour émettre une facture.",
+                    "Aucune consultation à facturer", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        ModernDialog dlg = new ModernDialog(
+                this,
+                "Émettre une facture patient",
+                "Seules les consultations cliniques non encore facturées apparaissent ci-dessous.",
+                540, 320
+        );
+
+        JPanel form = new JPanel(new BorderLayout(0, 12));
+        form.setBackground(Color.WHITE);
+
+        JComboBox<Consultation> cbConsult = new JComboBox<>(nonFacturees.toArray(new Consultation[0]));
+        cbConsult.setPreferredSize(new Dimension(460, 38));
+        cbConsult.setRenderer(new DefaultListCellRenderer() {
             @Override
-            protected void done() {
-                try {
-                    get();
-                    lblTotalFacture.setText(totalFacture + " MAD");
-                    lblTotalEncaisse.setText(totalEncaisse + " MAD");
-                    lblTotalReste.setText(totalReste + " MAD");
-
-                    cbConsultationsAFacturer.removeAllItems();
-                    for (Consultation c : consultations) {
-                        cbConsultationsAFacturer.addItem(c);
-                    }
-
-                    modelFactures.setRowCount(0);
-                    for (Facture f : cacheFactures) {
-                        modelFactures.addRow(new Object[]{
-                                f.getId(),
-                                f.getNumeroFacture(),
-                                f.getDateFacture() != null ? f.getDateFacture().format(FORMAT_DT) : "",
-                                f.getPatient() != null ? f.getPatient().getNomComplet() : "Patient #" + f.getPatientId(),
-                                f.getMontantTotal() + " MAD",
-                                f.getMontantPaye() + " MAD",
-                                f.getResteAPayer() + " MAD",
-                                f.getStatut().getLibelle()
-                        });
-                    }
-
-                    modelPaiements.setRowCount(0);
-                    for (Paiement p : paiements) {
-                        modelPaiements.addRow(new Object[]{
-                                p.getId(),
-                                "Facture #" + p.getFactureId(),
-                                p.getDatePaiement() != null ? p.getDatePaiement().format(FORMAT_DT) : "",
-                                p.getMontant() + " MAD",
-                                p.getModePaiement().getLibelle(),
-                                p.getReferenceTransaction()
-                        });
-                    }
-
-                    if (!cacheFactures.isEmpty()) {
-                        tableFactures.setRowSelectionInterval(0, 0);
-                    }
-                } catch (Exception ignored) {
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean sel, boolean focus) {
+                JLabel lbl = (JLabel) super.getListCellRendererComponent(list, value, index, sel, focus);
+                if (value instanceof Consultation c) {
+                    String pat = c.getPatient() != null ? c.getPatient().getNomComplet() : "Patient #" + c.getPatientId();
+                    lbl.setText(pat + " — " + c.getMotif() + " (" + Theme.formatMoney(c.calculerMontantTotal()) + ")");
                 }
+                return lbl;
+            }
+        });
+
+        RoundedPanel preview = new RoundedPanel(new BorderLayout(0, 4), Theme.RADIUS_MD, Theme.BG_LIGHT, Theme.BORDER_COLOR);
+        preview.setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
+        JLabel lblPreviewTitle = new JLabel();
+        lblPreviewTitle.setFont(Theme.FONT_UI_SEMIBOLD);
+        lblPreviewTitle.setForeground(Theme.TEXT_DARK);
+        JLabel lblPreviewDetail = new JLabel();
+        lblPreviewDetail.setFont(Theme.FONT_META);
+        lblPreviewDetail.setForeground(Theme.TEXT_MUTED);
+        preview.add(lblPreviewTitle, BorderLayout.NORTH);
+        preview.add(lblPreviewDetail, BorderLayout.CENTER);
+
+        Runnable updatePreview = () -> {
+            if (cbConsult.getSelectedItem() instanceof Consultation c) {
+                BigDecimal total = c.calculerMontantTotal();
+                if (total.compareTo(BigDecimal.ZERO) <= 0) total = new BigDecimal("200.00");
+                lblPreviewTitle.setText("Montant à facturer : " + Theme.formatMoney(total));
+                String obs = c.getObservations() != null && !c.getObservations().isBlank() ? c.getObservations() : c.getMotif();
+                lblPreviewDetail.setText(c.getActesRealises().size() + " acte(s) réalisé(s) · " + obs);
             }
         };
-        worker.execute();
+        cbConsult.addActionListener(e -> updatePreview.run());
+        updatePreview.run();
+
+        JPanel top = new JPanel(new BorderLayout(0, 6));
+        top.setOpaque(false);
+        top.add(Theme.createFormLabel("Consultation clinique à facturer *"), BorderLayout.NORTH);
+        top.add(cbConsult, BorderLayout.CENTER);
+
+        form.add(top, BorderLayout.NORTH);
+        form.add(preview, BorderLayout.CENTER);
+        dlg.setBody(form);
+
+        RoundedButton btnCancel = new RoundedButton("Annuler", RoundedButton.Variant.SECONDARY);
+        btnCancel.addActionListener(e -> dlg.dispose());
+
+        RoundedButton btnCreate = new RoundedButton("Émettre la facture", VectorIcons.Type.CHECK, RoundedButton.Variant.PRIMARY);
+        btnCreate.addActionListener(e -> {
+            Consultation c = (Consultation) cbConsult.getSelectedItem();
+            try {
+                Facture f = caisseService.genererFactureDepuisConsultation(c);
+                dlg.dispose();
+                rechargerDonneesCaisse(f.getId());
+                if (statusLogger != null) {
+                    statusLogger.accept("Facture " + f.getNumeroFacture() + " émise (" + Theme.formatMoney(f.getMontantTotal()) + ").");
+                }
+                if (onDataChangedCallback != null) onDataChangedCallback.run();
+            } catch (ValidationException ex) {
+                dlg.showError(ex.getMessage());
+            }
+        });
+
+        dlg.addFooterButton(btnCancel);
+        dlg.addFooterButton(btnCreate);
+        dlg.setVisible(true);
     }
 
-    private void selectionnerFacture(Facture f) {
-        this.factureSelectionnee = f;
-        lblFactureSelectionnee.setText("Facture " + f.getNumeroFacture()
-                + "  —  Reste à payer : " + f.getResteAPayer() + " MAD");
-        txtMontantPaiement.setText(f.getResteAPayer().compareTo(BigDecimal.ZERO) > 0
-                ? f.getResteAPayer().toString() : "0.00");
-    }
-
-    private void emettreNouvelleFacture() {
-        Consultation c = (Consultation) cbConsultationsAFacturer.getSelectedItem();
-        try {
-            Facture f = caisseService.genererFactureDepuisConsultation(c);
-            JOptionPane.showMessageDialog(this,
-                    "Facture " + f.getNumeroFacture() + " émise (" + f.getMontantTotal() + " MAD).",
-                    "Facture créée", JOptionPane.INFORMATION_MESSAGE);
-            rechargerDonneesCaisse();
-            if (onDataChangedCallback != null) onDataChangedCallback.run();
-        } catch (ValidationException ex) {
-            JOptionPane.showMessageDialog(this, ex.getMessage(), "Information Facturation", JOptionPane.WARNING_MESSAGE);
-        }
-    }
-
-    private void enregistrerPaiementTransactionnel() {
-        if (factureSelectionnee == null) {
-            JOptionPane.showMessageDialog(this, "Veuillez sélectionner une facture dans le tableau.",
-                    "Aucune facture sélectionnée", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-
+    private void encaisserPaiement(Facture f, RoundedTextField txtMontant, JComboBox<ModePaiement> cbMode, RoundedTextField txtRef) {
+        txtMontant.setError(false);
         BigDecimal montant;
         try {
-            montant = new BigDecimal(txtMontantPaiement.getText().trim());
+            montant = new BigDecimal(txtMontant.getText().trim().replace(",", "."));
         } catch (NumberFormatException ex) {
-            txtMontantPaiement.setBorder(UITheme.bordureChampErreur());
-            JOptionPane.showMessageDialog(this,
-                    "Veuillez saisir un montant numérique valide (ex: 500.00).",
-                    "Montant invalide", JOptionPane.WARNING_MESSAGE);
+            txtMontant.setError(true);
+            JOptionPane.showMessageDialog(this, "Montant invalide. Exemple : 500.00",
+                    "Saisie invalide", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        txtMontantPaiement.setBorder(UITheme.bordureChampNormal());
 
         try {
             Paiement p = caisseService.enregistrerPaiement(
-                    factureSelectionnee.getId(),
+                    f.getId(),
                     montant,
-                    (ModePaiement) cbModePaiement.getSelectedItem(),
-                    txtReferenceTransaction.getText().trim()
+                    (ModePaiement) cbMode.getSelectedItem(),
+                    txtRef.getText().trim()
             );
-            JOptionPane.showMessageDialog(this,
-                    "Paiement de " + p.getMontant() + " MAD enregistré.",
-                    "Encaissement réussi", JOptionPane.INFORMATION_MESSAGE);
-            rechargerDonneesCaisse();
+            rechargerDonneesCaisse(f.getId());
+            if (statusLogger != null) {
+                statusLogger.accept("Paiement de " + Theme.formatMoney(p.getMontant()) + " enregistré sur " + f.getNumeroFacture());
+            }
             if (onDataChangedCallback != null) onDataChangedCallback.run();
         } catch (PaiementInvalideException ex) {
-            JOptionPane.showMessageDialog(this,
-                    ex.getMessage(),
-                    "Transaction refusée", JOptionPane.ERROR_MESSAGE);
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Transaction refusée", JOptionPane.ERROR_MESSAGE);
         }
     }
 
-    private void exporterFacturePdfAsynchrone() {
-        if (factureSelectionnee == null) {
-            JOptionPane.showMessageDialog(this, "Veuillez sélectionner une facture à exporter.",
-                    "Aucune sélection", JOptionPane.WARNING_MESSAGE);
-            return;
+    private void annulerFacture(Facture f) {
+        int confirm = JOptionPane.showConfirmDialog(this,
+                "Annuler définitivement la facture " + f.getNumeroFacture() + " ?",
+                "Confirmation d'annulation", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (confirm != JOptionPane.YES_OPTION) return;
+        try {
+            caisseService.annulerFacture(f.getId());
+            rechargerDonneesCaisse(f.getId());
+            if (onDataChangedCallback != null) onDataChangedCallback.run();
+        } catch (ValidationException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Annulation impossible", JOptionPane.WARNING_MESSAGE);
         }
-        Facture f = factureSelectionnee;
-        File fichierSortie = new File("exports/Facture_" + f.getNumeroFacture() + ".pdf");
+    }
 
+    private void exporterFacturePdfAsynchrone(Facture f) {
+        File fichierSortie = new File("exports/Facture_" + f.getNumeroFacture() + ".pdf");
         SwingWorker<File, Void> worker = new SwingWorker<>() {
             @Override
             protected File doInBackground() throws Exception {
@@ -377,19 +575,135 @@ public class CaissePanel extends JPanel {
             protected void done() {
                 try {
                     File out = get();
-                    if (statusLogger != null) {
-                        statusLogger.accept("Facture PDF générée : " + out.getAbsolutePath());
+                    if (statusLogger != null) statusLogger.accept("Facture PDF générée : " + out.getName());
+                    int open = JOptionPane.showConfirmDialog(CaissePanel.this,
+                            "Facture exportée en PDF :\n" + out.getAbsolutePath() + "\n\nOuvrir le PDF maintenant ?",
+                            "Facture PDF prête", JOptionPane.YES_NO_OPTION);
+                    if (open == JOptionPane.YES_OPTION) {
+                        Theme.openFileInViewer(CaissePanel.this, out);
                     }
-                    JOptionPane.showMessageDialog(CaissePanel.this,
-                            "Facture exportée en PDF :\n" + out.getAbsolutePath(),
-                            "Exportation PDF réussie", JOptionPane.INFORMATION_MESSAGE);
                 } catch (Exception ex) {
                     JOptionPane.showMessageDialog(CaissePanel.this,
-                            "Erreur lors de l'exportation PDF : " + ex.getMessage(),
-                            "Erreur PDF", JOptionPane.ERROR_MESSAGE);
+                            "Erreur PDF : " + ex.getMessage(), "Erreur", JOptionPane.ERROR_MESSAGE);
                 }
             }
         };
         worker.execute();
+    }
+
+    public final void rechargerDonneesCaisse() {
+        rechargerDonneesCaisse(selectedFacture != null ? selectedFacture.getId() : null);
+    }
+
+    private void rechargerDonneesCaisse(Integer selectFactureId) {
+        SwingWorker<Void, Void> worker = new SwingWorker<>() {
+            private BigDecimal totalFacture;
+            private BigDecimal totalEncaisse;
+            private BigDecimal totalReste;
+
+            @Override
+            protected Void doInBackground() {
+                cacheFactures = caisseService.listerToutesLesFactures();
+                cacheConsultations = consultationService.listerToutesLesConsultations();
+                cachePaiements = caisseService.listerTousLesPaiements();
+                totalFacture = statistiquesService.calculerChiffreAffairesTotal();
+                totalEncaisse = statistiquesService.calculerTotalEncaisse();
+                totalReste = statistiquesService.calculerTotalResteARecouvrer();
+                return null;
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    get();
+                    lblTotalFacture.setText(Theme.formatMoney(totalFacture));
+                    long actives = cacheFactures.stream().filter(f -> f.getStatut() != StatutFacture.ANNULEE).count();
+                    lblTotalFactureMeta.setText(actives + " facture(s) active(s)");
+
+                    lblTotalEncaisse.setText(Theme.formatMoney(totalEncaisse));
+                    int taux = 0;
+                    if (totalFacture.compareTo(BigDecimal.ZERO) > 0) {
+                        taux = totalEncaisse.multiply(BigDecimal.valueOf(100))
+                                .divide(totalFacture, 0, RoundingMode.HALF_UP).intValue();
+                    }
+                    lblTotalEncaisseMeta.setText("Taux de recouvrement : " + taux + " %");
+
+                    lblTotalReste.setText(Theme.formatMoney(totalReste));
+                    lblTotalReste.setForeground(totalReste.compareTo(BigDecimal.ZERO) > 0 ? Theme.WARNING : Theme.SUCCESS);
+                    long enAttente = cacheFactures.stream()
+                            .filter(f -> f.getStatut() == StatutFacture.NON_PAYEE || f.getStatut() == StatutFacture.PARTIELLEMENT_PAYEE)
+                            .count();
+                    lblTotalResteMeta.setText(enAttente + " facture(s) en attente");
+
+                    appliquerFiltres();
+                    if (selectFactureId != null) {
+                        for (int i = 0; i < filteredFactures.size(); i++) {
+                            if (Objects.equals(filteredFactures.get(i).getId(), selectFactureId)) {
+                                tableFactures.setRowSelectionInterval(i, i);
+                                ouvrirTiroirFacture(filteredFactures.get(i));
+                                break;
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        };
+        worker.execute();
+    }
+
+    private void appliquerFiltres() {
+        String kw = txtRecherche.getText().trim().toLowerCase();
+        String statutFiltre = (String) cbFiltreStatut.getSelectedItem();
+
+        Map<Integer, Facture> factureById = new HashMap<>();
+        for (Facture f : cacheFactures) {
+            factureById.put(f.getId(), f);
+        }
+
+        filteredFactures = cacheFactures.stream()
+                .filter(f -> statutFiltre == null || "Tous statuts".equals(statutFiltre)
+                        || f.getStatut().name().equals(statutFiltre))
+                .filter(f -> kw.isEmpty()
+                        || (f.getNumeroFacture() != null && f.getNumeroFacture().toLowerCase().contains(kw))
+                        || (f.getPatient() != null && f.getPatient().getNomComplet().toLowerCase().contains(kw)))
+                .toList();
+
+        modelFactures.setRowCount(0);
+        for (Facture f : filteredFactures) {
+            String pat = f.getPatient() != null ? f.getPatient().getNomComplet() : "Patient #" + f.getPatientId();
+            String dossier = f.getPatient() != null ? f.getPatient().getNumeroDossier() : "";
+            modelFactures.addRow(new Object[]{
+                    f.getNumeroFacture(),
+                    f.getDateFacture() != null ? f.getDateFacture().format(FMT_DT) : "",
+                    new StatusBadgeRenderer.AvatarCell(pat, dossier),
+                    Theme.formatMoney(f.getMontantTotal()),
+                    Theme.formatMoney(f.getMontantPaye()),
+                    Theme.formatMoney(f.getResteAPayer()),
+                    f.getStatut().getLibelle()
+            });
+        }
+
+        modelPaiements.setRowCount(0);
+        for (Paiement p : cachePaiements) {
+            Facture fac = factureById.get(p.getFactureId());
+            String numFac = fac != null ? fac.getNumeroFacture() : "Facture #" + p.getFactureId();
+            String patName = fac != null && fac.getPatient() != null ? fac.getPatient().getNomComplet() : "-";
+
+            boolean match = kw.isEmpty()
+                    || numFac.toLowerCase().contains(kw)
+                    || patName.toLowerCase().contains(kw)
+                    || (p.getReferenceTransaction() != null && p.getReferenceTransaction().toLowerCase().contains(kw));
+            if (!match) continue;
+
+            modelPaiements.addRow(new Object[]{
+                    numFac,
+                    new StatusBadgeRenderer.AvatarCell(patName, ""),
+                    p.getDatePaiement() != null ? p.getDatePaiement().format(FMT_DT) : "",
+                    p.getModePaiement().getLibelle(),
+                    p.getReferenceTransaction(),
+                    Theme.formatMoney(p.getMontant())
+            });
+        }
     }
 }

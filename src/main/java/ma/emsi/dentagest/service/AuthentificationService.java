@@ -126,4 +126,31 @@ public class AuthentificationService {
     public List<Utilisateur> listerTousLesUtilisateurs() {
         return utilisateurDAO.findAll();
     }
+
+    public Utilisateur basculerStatutActif(Integer userId, boolean actif) throws ValidationException {
+        Utilisateur u = utilisateurDAO.findById(userId)
+                .orElseThrow(() -> new ValidationException("Compte utilisateur introuvable (#" + userId + ")."));
+        if (utilisateurConnecte != null && utilisateurConnecte.getId().equals(userId) && !actif) {
+            throw new ValidationException("Vous ne pouvez pas désactiver votre propre compte actif.");
+        }
+        u.setActif(actif);
+        return utilisateurDAO.update(u);
+    }
+
+    public void reinitialiserMotDePasse(Integer userId, String nouveauMotDePasse) throws ValidationException {
+        if (nouveauMotDePasse == null || nouveauMotDePasse.length() < 4) {
+            throw new ValidationException("Le nouveau mot de passe doit contenir au moins 4 caractères.");
+        }
+        Utilisateur u = utilisateurDAO.findById(userId)
+                .orElseThrow(() -> new ValidationException("Compte utilisateur introuvable (#" + userId + ")."));
+        u.setPasswordHash(PasswordUtils.hashPassword(nouveauMotDePasse));
+        utilisateurDAO.update(u);
+    }
+
+    public boolean supprimerUtilisateur(Integer userId) throws ValidationException {
+        if (utilisateurConnecte != null && utilisateurConnecte.getId().equals(userId)) {
+            throw new ValidationException("Vous ne pouvez pas supprimer votre propre compte connecté.");
+        }
+        return utilisateurDAO.delete(userId);
+    }
 }

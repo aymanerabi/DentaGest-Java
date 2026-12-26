@@ -1,8 +1,8 @@
 package ma.emsi.dentagest.service;
 
-import ma.emsi.dentagest.dao.InMemoryDataStore;
 import ma.emsi.dentagest.exception.AuthentificationException;
 import ma.emsi.dentagest.model.*;
+import ma.emsi.dentagest.util.DatabaseConnection;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -27,7 +27,7 @@ class StatistiquesEtCollectionsTest {
 
     @BeforeEach
     void setUp() {
-        InMemoryDataStore.resetAndSeed();
+        DatabaseConnection.useTestDatabaseAndReset();
         statistiquesService = new StatistiquesService();
         patientService = new PatientService();
         authService = new AuthentificationService();
@@ -78,7 +78,7 @@ class StatistiquesEtCollectionsTest {
     @Test
     @DisplayName("Authentification SHA-256 (RG-08) et contrôle d'accès par rôle (RBAC)")
     void testAuthentificationEtRbac() throws AuthentificationException {
-        Utilisateur dentiste = authService.authentifier("ayoub", "dent123");
+        Utilisateur dentiste = authService.authentifier("adam", "dent123");
         assertInstanceOf(Dentiste.class, dentiste);
         assertEquals(RoleUtilisateur.DENTISTE, dentiste.getRole());
 
@@ -90,11 +90,11 @@ class StatistiquesEtCollectionsTest {
         assertFalse(authService.aAccesAuModule(secretaire, "CONSULTATIONS"),
                 "Une secrétaire ne doit pas avoir accès à la saisie clinique des consultations");
 
-        Utilisateur admin = authService.authentifier("adam", "admin123");
+        Utilisateur admin = authService.authentifier("ayoub", "admin123");
         assertInstanceOf(Administrateur.class, admin);
         assertTrue(authService.aAccesAuModule(admin, "UTILISATEURS"));
 
         assertThrows(AuthentificationException.class,
-                () -> authService.authentifier("ayoub", "mauvais_mot_de_passe"));
+                () -> authService.authentifier("adam", "mauvais_mot_de_passe"));
     }
 }

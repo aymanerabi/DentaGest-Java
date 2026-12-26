@@ -7,12 +7,11 @@ import ma.emsi.dentagest.util.DatabaseConnection;
 
 import java.sql.*;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
 /**
- * Implémentation JDBC pure de {@link ActeDAO} utilisant exclusivement {@link PreparedStatement}.
+ * Implémentation JDBC pure de {@link ActeDAO}.
  */
 public class ActeDAOImpl implements ActeDAO {
 
@@ -22,7 +21,7 @@ public class ActeDAOImpl implements ActeDAO {
             """;
 
     private static final String SQL_SELECT_BY_ID = "SELECT * FROM acte WHERE id = ?";
-    private static final String SQL_SELECT_BY_CODE = "SELECT * FROM acte WHERE code = ?";
+    private static final String SQL_SELECT_BY_CODE = "SELECT * FROM acte WHERE UPPER(code) = UPPER(?)";
     private static final String SQL_SELECT_BY_CATEGORIE = "SELECT * FROM acte WHERE categorie = ? ORDER BY code";
     private static final String SQL_SELECT_ALL = "SELECT * FROM acte ORDER BY code";
 
@@ -35,14 +34,6 @@ public class ActeDAOImpl implements ActeDAO {
 
     @Override
     public Acte create(Acte acte) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            if (acte.getId() == null) {
-                acte.setId(InMemoryDataStore.nextActeId());
-            }
-            InMemoryDataStore.actes().put(acte.getId(), acte);
-            return acte;
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_INSERT, Statement.RETURN_GENERATED_KEYS)) {
             ps.setString(1, acte.getCode());
@@ -65,10 +56,6 @@ public class ActeDAOImpl implements ActeDAO {
     @Override
     public Optional<Acte> findById(Integer id) {
         if (id == null) return Optional.empty();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return Optional.ofNullable(InMemoryDataStore.actes().get(id));
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_ID)) {
             ps.setInt(1, id);
@@ -86,12 +73,6 @@ public class ActeDAOImpl implements ActeDAO {
     @Override
     public Optional<Acte> findByCode(String code) {
         if (code == null || code.isBlank()) return Optional.empty();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.actes().values().stream()
-                    .filter(a -> a.getCode() != null && a.getCode().equalsIgnoreCase(code.trim()))
-                    .findFirst();
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_CODE)) {
             ps.setString(1, code.trim());
@@ -109,13 +90,6 @@ public class ActeDAOImpl implements ActeDAO {
     @Override
     public List<Acte> findByCategorie(CategorieActe categorie) {
         if (categorie == null) return findAll();
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.actes().values().stream()
-                    .filter(a -> a.getCategorie() == categorie)
-                    .sorted(Comparator.comparing(Acte::getCode))
-                    .toList();
-        }
-
         List<Acte> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_CATEGORIE)) {
@@ -133,12 +107,6 @@ public class ActeDAOImpl implements ActeDAO {
 
     @Override
     public List<Acte> findAll() {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.actes().values().stream()
-                    .sorted(Comparator.comparing(Acte::getCode))
-                    .toList();
-        }
-
         List<Acte> list = new ArrayList<>();
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL);
@@ -154,11 +122,6 @@ public class ActeDAOImpl implements ActeDAO {
 
     @Override
     public Acte update(Acte acte) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            InMemoryDataStore.actes().put(acte.getId(), acte);
-            return acte;
-        }
-
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_UPDATE)) {
             ps.setString(1, acte.getCode());
@@ -176,10 +139,7 @@ public class ActeDAOImpl implements ActeDAO {
 
     @Override
     public boolean delete(Integer id) {
-        if (!DatabaseConnection.isDatabaseAvailable() && DatabaseConnection.isFallbackInMemoryEnabled()) {
-            return InMemoryDataStore.actes().remove(id) != null;
-        }
-
+        if (id == null) return false;
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_DELETE)) {
             ps.setInt(1, id);

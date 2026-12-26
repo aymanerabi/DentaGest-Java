@@ -15,11 +15,12 @@ import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Service métier de facturation et de gestion de la caisse.
- * Garantit que l'émission/mise à jour d'une facture et l'enregistrement d'un paiement
- * s'exécutent au sein d'une transaction JDBC unique et atomique (commit / rollback).
+ * Exécute les créations et règlements de factures au sein d'une transaction JDBC atomique unique.
  */
 public class CaisseService {
 
@@ -51,12 +52,10 @@ public class CaisseService {
 
         BigDecimal total = consultation.calculerMontantTotal();
         if (total.compareTo(BigDecimal.ZERO) <= 0) {
-            total = new BigDecimal("200.00"); // Tarif consultation de base par défaut
+            total = new BigDecimal("200.00");
         }
 
-        String numero = String.format("FAC-%d-%04d",
-                LocalDateTime.now().getYear(),
-                factureDAO.findAll().size() + 1);
+        String numero = genererProchainNumeroFacture();
 
         Facture facture = new Facture(
                 null,
@@ -73,9 +72,24 @@ public class CaisseService {
         return factureDAO.create(facture);
     }
 
+    private String genererProchainNumeroFacture() {
+        int year = LocalDateTime.now().getYear();
+        int seq = factureDAO.findAll().stream()
+                .map(Facture::getId)
+                .filter(id -> id != null)
+                .mapToInt(Integer::intValue)
+                .max()
+                .orElse(0) + 1;
+        String candidate = String.format("FAC-%d-%04d", year, seq);
+        while (factureDAO.findByNumeroFacture(candidate).isPresent()) {
+            seq++;
+            candidate = String.format("FAC-%d-%04d", year, seq);
+        }
+        return candidate;
+    }
+
     /**
      * Crée une facture et enregistre simultanément un paiement initial au sein d'une SEULE transaction JDBC.
-     * En cas d'erreur, la transaction est intégralement annulée (rollback).
      */
     public Facture creerFactureAvecPaiementTransactionnel(Facture facture, Paiement paiementInitial)
             throws PaiementInvalideException, ValidationException {
@@ -88,66 +102,36 @@ public class CaisseService {
             validerMontantPaiement(facture, paiementInitial.getMontant());
         }
 
-        // Si le serveur MySQL est joignable, exécution dans une transaction JDBC atomique stricte
-        if (DatabaseConnection.isDatabaseAvailable()) {
-            try (Connection conn = DatabaseConnection.getConnection()) {
-                conn.setAutoCommit(false);
-                try {
-                    if (paiementInitial != null) {
-                        BigDecimal nouveauPaye = (facture.getMontantPaye() != null ? facture.getMontantPaye() : BigDecimal.ZERO)
-                                .add(paiementInitial.getMontant());
-                        facture.setMontantPaye(nouveauPaye);
-                        facture.recalculerStatut();
-                    } else {
-                        facture.recalculerStatut();
-                    }
-
-                    Facture factureCreee = factureDAO.create(facture, conn);
-
-                    if (paiementInitial != null) {
-                        paiementInitial.setFactureId(factureCreee.getId());
-                        paiementDAO.create(paiementInitial, conn);
-                    }
-
-                    conn.commit();
-                    return factureCreee;
-                } catch (Exception ex) {
-                    conn.rollback();
-                    throw new PaiementInvalideException(
-                            "La transaction bancaire/caisse a été annulée (Rollback JDBC) : " + ex.getMessage(), ex);
-                } finally {
-                    conn.setAutoCommit(true);
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                if (paiementInitial != null) {
+                    BigDecimal nouveauPaye = (facture.getMontantPaye() != null ? facture.getMontantPaye() : BigDecimal.ZERO)
+                            .add(paiementInitial.getMontant());
+                    facture.setMontantPaye(nouveauPaye);
+                    facture.recalculerStatut();
+                } else {
+                    facture.recalculerStatut();
                 }
-            } catch (SQLException e) {
-                throw new PaiementInvalideException("Erreur de connexion transactionnelle JDBC : " + e.getMessage(), e);
-            }
-        }
 
-        // Mode mémoire (fallback ou tests unitaires JUnit) avec sauvegarde d'état pour rollback atomique
-        BigDecimal ancienPaye = facture.getMontantPaye();
-        StatutFacture ancienStatut = facture.getStatut();
-        try {
-            if (paiementInitial != null) {
-                BigDecimal nouveauPaye = (ancienPaye != null ? ancienPaye : BigDecimal.ZERO)
-                        .add(paiementInitial.getMontant());
-                facture.setMontantPaye(nouveauPaye);
-                facture.recalculerStatut();
-            } else {
-                facture.recalculerStatut();
+                Facture factureCreee = factureDAO.create(facture, conn);
+
+                if (paiementInitial != null) {
+                    paiementInitial.setFactureId(factureCreee.getId());
+                    paiementDAO.create(paiementInitial, conn);
+                }
+
+                conn.commit();
+                return factureCreee;
+            } catch (Exception ex) {
+                conn.rollback();
+                throw new PaiementInvalideException(
+                        "La transaction bancaire/caisse a été annulée (Rollback JDBC) : " + ex.getMessage(), ex);
+            } finally {
+                conn.setAutoCommit(true);
             }
-            Facture creee = factureDAO.create(facture);
-            if (paiementInitial != null) {
-                paiementInitial.setFactureId(creee.getId());
-                paiementDAO.create(paiementInitial);
-            }
-            return creee;
-        } catch (RuntimeException ex) {
-            facture.setMontantPaye(ancienPaye);
-            facture.setStatut(ancienStatut);
-            if (facture.getId() != null) {
-                factureDAO.delete(facture.getId());
-            }
-            throw new PaiementInvalideException("Transaction annulée suite à une erreur : " + ex.getMessage(), ex);
+        } catch (SQLException e) {
+            throw new PaiementInvalideException("Erreur de connexion transactionnelle JDBC : " + e.getMessage(), e);
         }
     }
 
@@ -167,55 +151,97 @@ public class CaisseService {
 
         validerMontantPaiement(facture, montant);
 
+        String ref = reference != null && !reference.isBlank()
+                ? reference.trim()
+                : genererReferencePaiement(modePaiement);
+
         Paiement paiement = new Paiement(
                 null,
                 facture.getId(),
                 LocalDateTime.now(),
                 montant,
                 modePaiement != null ? modePaiement : ModePaiement.ESPECES,
-                reference != null && !reference.isBlank() ? reference : "ENC-" + System.currentTimeMillis() % 100000
+                ref
         );
 
         BigDecimal ancienMontantPaye = facture.getMontantPaye();
         StatutFacture ancienStatut = facture.getStatut();
         BigDecimal nouveauMontantPaye = (ancienMontantPaye != null ? ancienMontantPaye : BigDecimal.ZERO).add(montant);
 
-        if (DatabaseConnection.isDatabaseAvailable()) {
-            try (Connection conn = DatabaseConnection.getConnection()) {
-                conn.setAutoCommit(false);
-                try {
-                    Paiement paiementCree = paiementDAO.create(paiement, conn);
-                    facture.setMontantPaye(nouveauMontantPaye);
-                    facture.recalculerStatut();
-                    factureDAO.update(facture, conn);
-                    conn.commit();
-                    return paiementCree;
-                } catch (Exception ex) {
-                    conn.rollback();
-                    facture.setMontantPaye(ancienMontantPaye);
-                    facture.setStatut(ancienStatut);
-                    throw new PaiementInvalideException(
-                            "Échec de la transaction d'encaissement (Rollback effectué) : " + ex.getMessage(), ex);
-                } finally {
-                    conn.setAutoCommit(true);
-                }
-            } catch (SQLException e) {
-                throw new PaiementInvalideException("Erreur technique lors de la transaction JDBC : " + e.getMessage(), e);
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                Paiement paiementCree = paiementDAO.create(paiement, conn);
+                facture.setMontantPaye(nouveauMontantPaye);
+                facture.recalculerStatut();
+                factureDAO.update(facture, conn);
+                conn.commit();
+                return paiementCree;
+            } catch (Exception ex) {
+                conn.rollback();
+                facture.setMontantPaye(ancienMontantPaye);
+                facture.setStatut(ancienStatut);
+                throw new PaiementInvalideException(
+                        "Échec de la transaction d'encaissement (Rollback effectué) : " + ex.getMessage(), ex);
+            } finally {
+                conn.setAutoCommit(true);
             }
+        } catch (SQLException e) {
+            throw new PaiementInvalideException("Erreur technique lors de la transaction JDBC : " + e.getMessage(), e);
         }
+    }
 
-        // Mode autonome / test unitaire avec rollback d'état en cas d'exception
-        try {
-            facture.setMontantPaye(nouveauMontantPaye);
-            facture.recalculerStatut();
-            factureDAO.update(facture);
-            return paiementDAO.create(paiement);
-        } catch (RuntimeException ex) {
-            facture.setMontantPaye(ancienMontantPaye);
-            facture.setStatut(ancienStatut);
-            factureDAO.update(facture);
-            throw new PaiementInvalideException("Erreur lors de l'enregistrement du paiement : " + ex.getMessage(), ex);
+    /**
+     * Annule une facture n'ayant reçu aucun règlement.
+     */
+    public Facture annulerFacture(Integer factureId) throws ValidationException {
+        if (factureId == null) {
+            throw new ValidationException("Veuillez sélectionner une facture à annuler.");
         }
+        Facture facture = factureDAO.findById(factureId)
+                .orElseThrow(() -> new ValidationException("Facture introuvable (#" + factureId + ")."));
+        if (facture.getStatut() == StatutFacture.ANNULEE) {
+            throw new ValidationException("Cette facture est déjà annulée.");
+        }
+        if (facture.getMontantPaye() != null && facture.getMontantPaye().compareTo(BigDecimal.ZERO) > 0) {
+            throw new ValidationException("Impossible d'annuler une facture qui comporte déjà des règlements encaissés.");
+        }
+        facture.setStatut(StatutFacture.ANNULEE);
+        return factureDAO.update(facture);
+    }
+
+    public static String genererReferencePaiement(ModePaiement mode) {
+        String prefix = switch (mode != null ? mode : ModePaiement.ESPECES) {
+            case ESPECES -> "ESP";
+            case CARTE_BANCAIRE -> "TPE";
+            case CHEQUE -> "CHQ";
+            case VIREMENT -> "VIR";
+        };
+        LocalDateTime now = LocalDateTime.now();
+        return String.format("%s-%04d%02d%02d-%04d",
+                prefix, now.getYear(), now.getMonthValue(), now.getDayOfMonth(),
+                (int) (System.currentTimeMillis() % 10000));
+    }
+
+    public List<Consultation> listerConsultationsNonFacturees(List<Consultation> consultations) {
+        Set<Integer> dejaFacturees = factureDAO.findAll().stream()
+                .map(Facture::getConsultationId)
+                .collect(Collectors.toSet());
+        return consultations.stream()
+                .filter(c -> c.getId() != null && !dejaFacturees.contains(c.getId()))
+                .toList();
+    }
+
+    public Optional<Facture> trouverParId(Integer id) {
+        return factureDAO.findById(id);
+    }
+
+    public Optional<Facture> trouverParConsultationId(Integer consultationId) {
+        return factureDAO.findByConsultationId(consultationId);
+    }
+
+    public List<Facture> listerFacturesParPatient(Integer patientId) {
+        return factureDAO.findByPatientId(patientId);
     }
 
     public List<Facture> listerToutesLesFactures() {

@@ -13,9 +13,10 @@ Application complète de gestion de cabinet dentaire développée en **Java 21 /
 ## Identifiants de Test (RBAC)
 | Profil | Nom | Nom d'utilisateur | Mot de passe |
 | :--- | :--- | :--- | :--- |
-| **Chirurgien-Dentiste** | **Dr. Ayoub** | `ayoub` | `dent123` |
+| **Administrateur** | **Ayoub** | `ayoub` | `admin123` |
+| **Chirurgien-Dentiste** | **Dr. Adam** | `adam` | `dent123` |
 | **Secrétaire Médicale** | **Ibtissam** | `ibtissam` | `sec123` |
-| **Administrateur** | **Adam** | `adam` | `admin123` |
+| **Administrateur** | **Aymane** | `aymane` | `aymane123` |
 
 ## Commandes Maven
 ```bash
