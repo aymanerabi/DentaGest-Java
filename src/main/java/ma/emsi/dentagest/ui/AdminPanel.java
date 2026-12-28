@@ -56,6 +56,11 @@ public class AdminPanel extends JPanel {
     private List<Utilisateur> filteredUsers = new ArrayList<>();
     private Utilisateur selectedUser = null;
 
+    // Barre d'actions toujours visible au-dessus du tableau
+    private final ActionBar actionBar = new ActionBar("Cliquez sur un compte dans la liste, puis choisissez une action");
+    private RoundedButton btnBarToggle;
+    private RoundedButton btnBarSupprimer;
+
     public AdminPanel(AuthentificationService authService, Utilisateur utilisateurConnecte,
                       Consumer<String> statusLogger, Runnable onDataChangedCallback) {
         this.authService = authService;
@@ -102,11 +107,18 @@ public class AdminPanel extends JPanel {
             tableUsers.getColumnModel().getColumn(i).setPreferredWidth(prefs[i]);
         }
 
+        actionBar.addAction("Réinitialiser le mot de passe", VectorIcons.Type.KEY, RoundedButton.Variant.SECONDARY,
+                () -> ouvrirDialogueResetMdp(selectedUser));
+        btnBarToggle = actionBar.addAction("Désactiver", VectorIcons.Type.BAN, RoundedButton.Variant.SECONDARY,
+                () -> basculerActif(selectedUser));
+        btnBarSupprimer = actionBar.addAction("Supprimer le compte", VectorIcons.Type.TRASH, RoundedButton.Variant.DANGER,
+                () -> supprimerUtilisateur(selectedUser));
+
         RoundedPanel tableCard = Theme.createSectionCard(
-                "Comptes utilisateurs & droits d'accès (RBAC)",
-                "Authentification sécurisée SHA-256 · Cliquez sur un compte pour le gérer",
+                "Comptes utilisateurs & droits d'accès",
+                "1. Cliquez sur un compte   2. Utilisez les boutons juste en dessous",
                 lblCount,
-                Theme.createScrollPane(tableUsers),
+                ActionBar.wrap(actionBar, Theme.createScrollPane(tableUsers)),
                 null
         );
 
@@ -125,7 +137,22 @@ public class AdminPanel extends JPanel {
             if (!e.getValueIsAdjusting()) {
                 int r = tableUsers.getSelectedRow();
                 if (r >= 0 && r < filteredUsers.size()) {
-                    ouvrirTiroirUtilisateur(filteredUsers.get(r));
+                    Utilisateur u = filteredUsers.get(r);
+                    ouvrirTiroirUtilisateur(u);
+                    actionBar.setSelection(u.getNomComplet() + " (@" + u.getUsername() + ")");
+                    boolean isSelf = utilisateurConnecte != null && Objects.equals(utilisateurConnecte.getId(), u.getId());
+                    btnBarToggle.setText(u.isActif() ? "Désactiver" : "Réactiver");
+                    btnBarToggle.setEnabled(!isSelf);
+                    btnBarSupprimer.setEnabled(!isSelf);
+                    if (isSelf) {
+                        btnBarToggle.setToolTipText("Vous ne pouvez pas désactiver votre propre compte");
+                        btnBarSupprimer.setToolTipText("Vous ne pouvez pas supprimer votre propre compte");
+                    } else {
+                        btnBarToggle.setToolTipText(null);
+                        btnBarSupprimer.setToolTipText(null);
+                    }
+                } else {
+                    actionBar.setSelection(null);
                 }
             }
         });
@@ -206,15 +233,7 @@ public class AdminPanel extends JPanel {
             );
             btnToggle.setAlignmentX(Component.LEFT_ALIGNMENT);
             btnToggle.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
-            btnToggle.addActionListener(e -> {
-                try {
-                    authService.basculerStatutActif(u.getId(), !u.isActif());
-                    rechargerUtilisateurs(u.getId());
-                    if (onDataChangedCallback != null) onDataChangedCallback.run();
-                } catch (ValidationException ex) {
-                    JOptionPane.showMessageDialog(this, ex.getMessage(), "Erreur", JOptionPane.WARNING_MESSAGE);
-                }
-            });
+            btnToggle.addActionListener(e -> basculerActif(u));
             content.add(btnToggle);
             content.add(Box.createVerticalStrut(8));
 
@@ -231,6 +250,17 @@ public class AdminPanel extends JPanel {
         detailDrawer.setVisible(true);
         workspace.revalidate();
         workspace.repaint();
+    }
+
+    private void basculerActif(Utilisateur u) {
+        if (u == null) return;
+        try {
+            authService.basculerStatutActif(u.getId(), !u.isActif());
+            rechargerUtilisateurs(u.getId());
+            if (onDataChangedCallback != null) onDataChangedCallback.run();
+        } catch (ValidationException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Erreur", JOptionPane.WARNING_MESSAGE);
+        }
     }
 
     private void addRow(JPanel parent, String k, String v) {

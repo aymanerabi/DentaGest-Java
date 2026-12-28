@@ -81,6 +81,12 @@ public class CaissePanel extends JPanel {
     private List<Consultation> cacheConsultations = new ArrayList<>();
     private Facture selectedFacture = null;
 
+    // Barre d'actions toujours visible au-dessus du tableau des factures
+    private final ActionBar actionBar = new ActionBar("Cliquez sur une facture dans la liste, puis choisissez une action");
+    private RoundedButton btnBarEncaisser;
+    private RoundedButton btnBarAnnuler;
+    private RoundedTextField champMontantTiroir;
+
     public CaissePanel(Consumer<String> statusLogger, Runnable onDataChangedCallback) {
         this.statusLogger = statusLogger;
         this.onDataChangedCallback = onDataChangedCallback;
@@ -141,10 +147,17 @@ public class CaissePanel extends JPanel {
             col.setMinWidth(fMins[i]);
         }
 
+        btnBarEncaisser = actionBar.addAction("Encaisser un règlement", VectorIcons.Type.CHECK, RoundedButton.Variant.PRIMARY,
+                this::allerAuChampEncaissement);
+        actionBar.addAction("Exporter PDF", VectorIcons.Type.PDF, RoundedButton.Variant.SECONDARY,
+                () -> exporterFacturePdfAsynchrone(selectedFacture));
+        btnBarAnnuler = actionBar.addAction("Annuler la facture", VectorIcons.Type.BAN, RoundedButton.Variant.DANGER,
+                () -> annulerFacture(selectedFacture));
+
         RoundedPanel facturesCard = Theme.createSectionCard(
                 "Factures patients",
-                "Cliquez sur une facture pour encaisser un règlement ou exporter le PDF",
-                Theme.createScrollPane(tableFactures),
+                "1. Cliquez sur une facture   2. Utilisez les boutons juste en dessous",
+                ActionBar.wrap(actionBar, Theme.createScrollPane(tableFactures)),
                 null
         );
 
@@ -187,7 +200,16 @@ public class CaissePanel extends JPanel {
             if (!e.getValueIsAdjusting()) {
                 int row = tableFactures.getSelectedRow();
                 if (row >= 0 && row < filteredFactures.size()) {
-                    ouvrirTiroirFacture(filteredFactures.get(row));
+                    Facture f = filteredFactures.get(row);
+                    ouvrirTiroirFacture(f);
+                    String pat = f.getPatient() != null ? f.getPatient().getNomComplet() : "";
+                    actionBar.setSelection(f.getNumeroFacture() + (pat.isEmpty() ? "" : " · " + pat)
+                            + " · reste " + Theme.formatMoney(f.getResteAPayer()));
+                    btnBarEncaisser.setEnabled(f.getStatut() != StatutFacture.ANNULEE
+                            && f.getResteAPayer().compareTo(BigDecimal.ZERO) > 0);
+                    btnBarAnnuler.setEnabled(f.getStatut() == StatutFacture.NON_PAYEE);
+                } else {
+                    actionBar.setSelection(null);
                 }
             }
         });
@@ -200,6 +222,7 @@ public class CaissePanel extends JPanel {
 
     private void ouvrirTiroirFacture(Facture f) {
         this.selectedFacture = f;
+        this.champMontantTiroir = null;
         detailDrawer.removeAll();
 
         List<Paiement> paiementsFacture = caisseService.listerPaiementsParFacture(f.getId());
@@ -288,6 +311,7 @@ public class CaissePanel extends JPanel {
             content.add(Box.createVerticalStrut(8));
 
             RoundedTextField txtMontant = new RoundedTextField(f.getResteAPayer().toString());
+            champMontantTiroir = txtMontant;
             txtMontant.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
             txtMontant.setAlignmentX(Component.LEFT_ALIGNMENT);
 
@@ -413,6 +437,17 @@ public class CaissePanel extends JPanel {
         p.add(k);
         p.add(v);
         return p;
+    }
+
+    /** Amène l'utilisateur directement au champ « Montant à encaisser » du volet de droite. */
+    private void allerAuChampEncaissement() {
+        if (champMontantTiroir == null) return;
+        SwingUtilities.invokeLater(() -> {
+            champMontantTiroir.scrollRectToVisible(new Rectangle(0, 0, champMontantTiroir.getWidth(),
+                    champMontantTiroir.getHeight() + 260));
+            champMontantTiroir.requestFocusInWindow();
+            champMontantTiroir.selectAll();
+        });
     }
 
     private JComponent alignLeft(JComponent c) {

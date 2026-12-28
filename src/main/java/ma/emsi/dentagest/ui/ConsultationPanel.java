@@ -67,6 +67,13 @@ public class ConsultationPanel extends JPanel {
     private Consultation selectedConsultation = null;
     private List<DocumentMedical> currentDocuments = List.of();
     private Optional<Facture> currentFacture = Optional.empty();
+
+    // Barre d'actions toujours visible au-dessus du tableau
+    private final ActionBar actionBar = new ActionBar("Cliquez sur une consultation, puis choisissez une action");
+    private RoundedButton btnBarActe;
+    private RoundedButton btnBarFacturer;
+    private RoundedButton btnBarVoirFacture;
+    private RoundedButton btnBarSupprimer;
     private boolean updatingControls = false;
 
     public ConsultationPanel(AuthentificationService authService, Utilisateur utilisateurConnecte,
@@ -128,11 +135,13 @@ public class ConsultationPanel extends JPanel {
             col.setMinWidth(mins[i]);
         }
 
+        construireBarreActions();
+
         RoundedPanel leftCard = Theme.createSectionCard(
                 "Historique des consultations",
-                "Sélectionnez une visite pour les actes ou PDF",
+                "1. Cliquez sur une visite   2. Utilisez les boutons juste en dessous",
                 lblConsultCount,
-                Theme.createScrollPane(tableConsultations),
+                ActionBar.wrap(actionBar, Theme.createScrollPane(tableConsultations)),
                 null
         );
 
@@ -187,10 +196,51 @@ public class ConsultationPanel extends JPanel {
             if (!e.getValueIsAdjusting()) {
                 int row = tableConsultations.getSelectedRow();
                 if (row >= 0 && row < filteredConsultations.size()) {
-                    selectionnerConsultation(filteredConsultations.get(row));
+                    Consultation c = filteredConsultations.get(row);
+                    selectionnerConsultation(c);
+                    String patName = c.getPatient() != null ? c.getPatient().getNomComplet() : "Patient #" + c.getPatientId();
+                    String dt = c.getDateConsultation() != null ? " · " + c.getDateConsultation().format(FMT_DT) : "";
+                    actionBar.setSelection(patName + dt);
+                    // Ces boutons dépendent de la facture : ils s'activent quand elle est chargée
+                    btnBarActe.setEnabled(false);
+                    btnBarFacturer.setEnabled(false);
+                    if (btnBarVoirFacture != null) btnBarVoirFacture.setEnabled(false);
+                    btnBarSupprimer.setEnabled(false);
+                } else {
+                    actionBar.setSelection(null);
                 }
             }
         });
+    }
+
+    /**
+     * Boutons toujours visibles : ils agissent sur la consultation sélectionnée dans le tableau.
+     */
+    private void construireBarreActions() {
+        actionBar.addAction("Modifier", VectorIcons.Type.EDIT, RoundedButton.Variant.SECONDARY,
+                () -> ouvrirDialogueEditionConsultation(selectedConsultation));
+        btnBarActe = actionBar.addAction("Ajouter un acte", VectorIcons.Type.PLUS, RoundedButton.Variant.SOFT_PRIMARY,
+                () -> ouvrirDialogueAjoutActe(selectedConsultation));
+        actionBar.addAction("Ordonnance / Certificat", VectorIcons.Type.PDF, RoundedButton.Variant.SECONDARY,
+                () -> inspectorTabs.setSelectedIndex(1, true));
+        btnBarFacturer = actionBar.addAction("Émettre la facture", VectorIcons.Type.CAISSE, RoundedButton.Variant.SOFT_PRIMARY,
+                () -> emettreFacturePourConsultation(selectedConsultation));
+        if (onOpenFactureInCaisse != null) {
+            btnBarVoirFacture = actionBar.addAction("Voir la facture", VectorIcons.Type.ARROW_RIGHT, RoundedButton.Variant.SECONDARY,
+                    () -> currentFacture.ifPresent(f -> onOpenFactureInCaisse.accept(f.getId())));
+        }
+        btnBarSupprimer = actionBar.addAction("Supprimer", VectorIcons.Type.TRASH, RoundedButton.Variant.DANGER,
+                () -> supprimerConsultation(selectedConsultation));
+    }
+
+    /** Active les boutons qui dépendent de la facture, une fois celle-ci chargée. */
+    private void mettreAJourBarreFacture() {
+        if (!actionBar.hasSelection() || selectedConsultation == null) return;
+        boolean facturee = currentFacture.isPresent();
+        btnBarActe.setEnabled(!facturee);
+        btnBarFacturer.setEnabled(!facturee);
+        if (btnBarVoirFacture != null) btnBarVoirFacture.setEnabled(facturee);
+        btnBarSupprimer.setEnabled(!facturee);
     }
 
     /**
@@ -244,6 +294,7 @@ public class ConsultationPanel extends JPanel {
                 currentFacture = fac != null ? fac : Optional.empty();
                 renderInspectorHeader(c);
                 renderInspectorBody(inspectorTabs.getSelectedIndex());
+                mettreAJourBarreFacture();
             }
         };
         w.execute();
@@ -294,15 +345,17 @@ public class ConsultationPanel extends JPanel {
             right.add(btnFacturer);
         }
 
-        RoundedButton btnEditConsult = new RoundedButton("", VectorIcons.Type.EDIT, RoundedButton.Variant.SECONDARY)
-                .withCompactPadding(5, 8);
+        RoundedButton btnEditConsult = new RoundedButton("Modifier", VectorIcons.Type.EDIT, RoundedButton.Variant.SECONDARY)
+                .withFont(Theme.FONT_META_SEMIBOLD)
+                .withCompactPadding(5, 10);
         btnEditConsult.setToolTipText("Modifier le motif ou les observations");
         btnEditConsult.addActionListener(e -> ouvrirDialogueEditionConsultation(c));
         right.add(btnEditConsult);
 
         if (currentFacture.isEmpty()) {
-            RoundedButton btnDelConsult = new RoundedButton("", VectorIcons.Type.TRASH, RoundedButton.Variant.DANGER)
-                    .withCompactPadding(5, 8);
+            RoundedButton btnDelConsult = new RoundedButton("Supprimer", VectorIcons.Type.TRASH, RoundedButton.Variant.DANGER)
+                    .withFont(Theme.FONT_META_SEMIBOLD)
+                    .withCompactPadding(5, 10);
             btnDelConsult.setToolTipText("Supprimer cette consultation non facturée");
             btnDelConsult.addActionListener(e -> supprimerConsultation(c));
             right.add(btnDelConsult);

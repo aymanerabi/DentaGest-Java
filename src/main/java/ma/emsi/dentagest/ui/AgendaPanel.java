@@ -68,6 +68,13 @@ public class AgendaPanel extends JPanel {
     private RendezVous selectedRdv = null;
     private boolean updatingControls = false;
 
+    // Barre d'actions toujours visible au-dessus du tableau
+    private final ActionBar actionBar = new ActionBar("Cliquez sur un rendez-vous dans la liste, puis choisissez une action");
+    private RoundedButton btnBarConfirmer;
+    private RoundedButton btnBarTerminer;
+    private RoundedButton btnBarAnnuler;
+    private RoundedButton btnBarConsultation;
+
     public AgendaPanel(AuthentificationService authService, Utilisateur utilisateurConnecte,
                        Consumer<String> statusLogger, Runnable onDataChangedCallback) {
         this(authService, utilisateurConnecte, statusLogger, onDataChangedCallback, null);
@@ -134,11 +141,13 @@ public class AgendaPanel extends JPanel {
         lblAgendaSummary.setFont(Theme.FONT_META_SEMIBOLD);
         lblAgendaSummary.setForeground(Theme.PRIMARY);
 
+        construireBarreActions();
+
         RoundedPanel tableCard = Theme.createSectionCard(
                 "Planning des rendez-vous",
-                "Cliquez sur un créneau pour gérer son statut · Double-clic pour modifier",
+                "1. Cliquez sur un rendez-vous   2. Utilisez les boutons juste en dessous",
                 lblAgendaSummary,
-                Theme.createScrollPane(tableRdv),
+                ActionBar.wrap(actionBar, Theme.createScrollPane(tableRdv)),
                 null
         );
 
@@ -164,7 +173,11 @@ public class AgendaPanel extends JPanel {
             if (!e.getValueIsAdjusting()) {
                 int row = tableRdv.getSelectedRow();
                 if (row >= 0 && row < rdvsAffiches.size()) {
-                    ouvrirTiroirRdv(rdvsAffiches.get(row));
+                    RendezVous r = rdvsAffiches.get(row);
+                    ouvrirTiroirRdv(r);
+                    mettreAJourBarreActions(r);
+                } else {
+                    mettreAJourBarreActions(null);
                 }
             }
         });
@@ -180,6 +193,59 @@ public class AgendaPanel extends JPanel {
                 }
             }
         });
+    }
+
+    /**
+     * Boutons toujours visibles : ils agissent sur le rendez-vous sélectionné dans le tableau.
+     */
+    private void construireBarreActions() {
+        actionBar.addAction("Modifier", VectorIcons.Type.EDIT, RoundedButton.Variant.SECONDARY,
+                () -> ouvrirDialogueRdv(selectedRdv, null));
+        btnBarConfirmer = actionBar.addAction("Confirmer", VectorIcons.Type.CHECK, RoundedButton.Variant.SOFT_PRIMARY,
+                () -> changerStatut(selectedRdv, StatutRendezVous.CONFIRME));
+        btnBarTerminer = actionBar.addAction("Terminer", VectorIcons.Type.CHECK, RoundedButton.Variant.SOFT_PRIMARY,
+                () -> changerStatut(selectedRdv, StatutRendezVous.TERMINE));
+        btnBarAnnuler = actionBar.addAction("Annuler le RDV", VectorIcons.Type.BAN, RoundedButton.Variant.DANGER,
+                () -> changerStatut(selectedRdv, StatutRendezVous.ANNULE));
+        if (onStartConsultation != null && authService.aAccesAuModule(utilisateurConnecte, "CONSULTATIONS")) {
+            btnBarConsultation = actionBar.addAction("Ouvrir en consultation", VectorIcons.Type.CONSULTATION,
+                    RoundedButton.Variant.PRIMARY, () -> onStartConsultation.accept(selectedRdv));
+        }
+        actionBar.addAction("Supprimer", VectorIcons.Type.TRASH, RoundedButton.Variant.DANGER,
+                () -> supprimerRdv(selectedRdv));
+    }
+
+    private void mettreAJourBarreActions(RendezVous r) {
+        if (r == null) {
+            actionBar.setSelection(null);
+            return;
+        }
+        String patName = r.getPatient() != null ? r.getPatient().getNomComplet() : "Patient #" + r.getPatientId();
+        String quand = r.getDateHeureDebut() != null
+                ? r.getDateHeureDebut().toLocalDate().format(FMT_DATE) + " à " + r.getDateHeureDebut().toLocalTime().format(FMT_TIME)
+                : "";
+        actionBar.setSelection(patName + (quand.isEmpty() ? "" : " · " + quand));
+        StatutRendezVous st = r.getStatut();
+        btnBarConfirmer.setEnabled(st == StatutRendezVous.PLANIFIE);
+        btnBarTerminer.setEnabled(st != StatutRendezVous.TERMINE && st != StatutRendezVous.ANNULE);
+        btnBarAnnuler.setEnabled(st != StatutRendezVous.TERMINE && st != StatutRendezVous.ANNULE);
+        if (btnBarConsultation != null) {
+            btnBarConsultation.setEnabled(st != StatutRendezVous.ANNULE);
+        }
+    }
+
+    private void changerStatut(RendezVous r, StatutRendezVous target) {
+        if (r == null) return;
+        try {
+            RendezVous updated = agendaService.changerStatut(r.getId(), target);
+            rafraichirTableAgenda(updated.getId());
+            if (statusLogger != null) {
+                statusLogger.accept("Statut du rendez-vous passé à : " + target.getLibelle());
+            }
+            if (onDataChangedCallback != null) onDataChangedCallback.run();
+        } catch (ValidationException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Erreur", JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     /**
@@ -343,18 +409,7 @@ public class AgendaPanel extends JPanel {
                 .withFont(Theme.FONT_META_SEMIBOLD)
                 .withCompactPadding(6, 8);
         btn.setEnabled(!isCurrent);
-        btn.addActionListener(e -> {
-            try {
-                RendezVous updated = agendaService.changerStatut(r.getId(), target);
-                rafraichirTableAgenda(updated.getId());
-                if (statusLogger != null) {
-                    statusLogger.accept("Statut du rendez-vous passé à : " + target.getLibelle());
-                }
-                if (onDataChangedCallback != null) onDataChangedCallback.run();
-            } catch (ValidationException ex) {
-                JOptionPane.showMessageDialog(this, ex.getMessage(), "Erreur", JOptionPane.ERROR_MESSAGE);
-            }
-        });
+        btn.addActionListener(e -> changerStatut(r, target));
         return btn;
     }
 

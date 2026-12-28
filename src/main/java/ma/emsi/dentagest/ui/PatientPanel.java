@@ -44,6 +44,9 @@ public class PatientPanel extends JPanel {
     private final boolean canViewClinicalVisits;
     private final boolean canDeletePatient;
 
+    // Barre d'actions toujours visible au-dessus du tableau
+    private final ActionBar actionBar = new ActionBar("Cliquez sur un patient dans la liste, puis choisissez une action");
+
     private List<Patient> cachePatients = new ArrayList<>();
     private List<Patient> filteredPatients = new ArrayList<>();
     private Patient selectedPatient = null;
@@ -148,11 +151,21 @@ public class PatientPanel extends JPanel {
         configurerColonnes();
 
         JScrollPane scrollTable = Theme.createScrollPane(tablePatients);
+        actionBar.addAction("Modifier", VectorIcons.Type.EDIT, RoundedButton.Variant.SECONDARY,
+                () -> ouvrirDialoguePatient(selectedPatient));
+        if (onScheduleForPatient != null) {
+            actionBar.addAction("Planifier un RDV", VectorIcons.Type.AGENDA, RoundedButton.Variant.SOFT_PRIMARY,
+                    () -> onScheduleForPatient.accept(selectedPatient));
+        }
+        if (canDeletePatient) {
+            actionBar.addAction("Supprimer", VectorIcons.Type.TRASH, RoundedButton.Variant.DANGER,
+                    () -> supprimerPatient(selectedPatient));
+        }
         RoundedPanel tableCard = Theme.createSectionCard(
                 "Répertoire des dossiers patients",
-                "Cliquez sur un patient pour inspecter son dossier complet · Double-clic pour modifier",
+                "1. Cliquez sur un patient   2. Utilisez les boutons juste en dessous",
                 lblCountBadge,
-                scrollTable,
+                ActionBar.wrap(actionBar, scrollTable),
                 null
         );
 
@@ -192,7 +205,11 @@ public class PatientPanel extends JPanel {
             if (!e.getValueIsAdjusting()) {
                 int row = tablePatients.getSelectedRow();
                 if (row >= 0 && row < filteredPatients.size()) {
-                    ouvrirTiroirPatient(filteredPatients.get(row));
+                    Patient p = filteredPatients.get(row);
+                    ouvrirTiroirPatient(p);
+                    actionBar.setSelection(p.getNomComplet() + " · " + p.getNumeroDossier());
+                } else {
+                    actionBar.setSelection(null);
                 }
             }
         });
@@ -302,8 +319,9 @@ public class PatientPanel extends JPanel {
             if (onScheduleForPatient != null) onScheduleForPatient.accept(p);
         });
 
-        RoundedButton btnSupprimer = new RoundedButton("", VectorIcons.Type.TRASH, RoundedButton.Variant.DANGER)
-                .withCompactPadding(6, 9);
+        RoundedButton btnSupprimer = new RoundedButton("Supprimer", VectorIcons.Type.TRASH, RoundedButton.Variant.DANGER)
+                .withFont(Theme.FONT_META_SEMIBOLD)
+                .withCompactPadding(6, 11);
         btnSupprimer.setToolTipText("Supprimer ce dossier patient");
         btnSupprimer.addActionListener(e -> supprimerPatient(p));
 
