@@ -57,15 +57,23 @@ public class RoundedPanel extends JPanel {
         float h = getHeight();
         float inset = strokeColor != null ? strokeWidth / 2f : 0f;
 
+        // Soft ambient elevation shadow for crisp figure-ground hierarchy
+        if (fillColor != null && Color.WHITE.equals(fillColor) && strokeColor != null) {
+            g2.setColor(new Color(15, 23, 42, 10));
+            g2.fill(new RoundRectangle2D.Float(1f, 2.5f, w - 2f, h - 2f, cornerRadius, cornerRadius));
+            g2.setColor(new Color(15, 23, 42, 6));
+            g2.fill(new RoundRectangle2D.Float(0.5f, 1f, w - 1f, h - 1f, cornerRadius, cornerRadius));
+        }
+
         if (fillColor != null) {
             g2.setColor(fillColor);
-            g2.fill(new RoundRectangle2D.Float(inset, inset, w - inset * 2, h - inset * 2, cornerRadius, cornerRadius));
+            g2.fill(new RoundRectangle2D.Float(inset, inset, w - inset * 2, h - inset * 2 - 1f, cornerRadius, cornerRadius));
         }
 
         if (strokeColor != null) {
             g2.setColor(strokeColor);
             g2.setStroke(new BasicStroke(strokeWidth));
-            g2.draw(new RoundRectangle2D.Float(inset, inset, w - inset * 2 - 0.5f, h - inset * 2 - 0.5f, cornerRadius, cornerRadius));
+            g2.draw(new RoundRectangle2D.Float(inset, inset, w - inset * 2 - 0.5f, h - inset * 2 - 1.5f, cornerRadius, cornerRadius));
         }
 
         g2.dispose();

@@ -18,6 +18,7 @@ public class Patient extends Personne {
     private String antecedentsMedicaux;
     private String allergies;
     private LocalDate dateInscription;
+    private boolean archive;
 
     public Patient() {
         super();
@@ -104,6 +105,14 @@ public class Patient extends Personne {
 
     public void setDateInscription(LocalDate dateInscription) {
         this.dateInscription = dateInscription;
+    }
+
+    public boolean isArchive() {
+        return archive;
+    }
+
+    public void setArchive(boolean archive) {
+        this.archive = archive;
     }
 
     /**

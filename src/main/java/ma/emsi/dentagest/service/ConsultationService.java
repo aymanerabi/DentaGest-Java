@@ -121,6 +121,41 @@ public class ConsultationService {
         return acteDAO.findAll();
     }
 
+    public Acte creerActeCatalogue(Acte acte) throws ValidationException {
+        validerActe(acte);
+        return acteDAO.create(acte);
+    }
+
+    public Acte modifierActeCatalogue(Acte acte) throws ValidationException {
+        if (acte == null || acte.getId() == null) {
+            throw new ValidationException("L'identifiant de l'acte est requis.");
+        }
+        validerActe(acte);
+        return acteDAO.update(acte);
+    }
+
+    public boolean supprimerActeCatalogue(Integer id) {
+        return acteDAO.delete(id);
+    }
+
+    private void validerActe(Acte acte) throws ValidationException {
+        if (acte == null) {
+            throw new ValidationException("Les informations de l'acte sont manquantes.");
+        }
+        if (acte.getCode() == null || acte.getCode().isBlank()) {
+            throw new ValidationException("Le code de l'acte est obligatoire.");
+        }
+        if (acte.getLibelle() == null || acte.getLibelle().isBlank()) {
+            throw new ValidationException("Le libellé de l'acte est obligatoire.");
+        }
+        if (acte.getCategorie() == null) {
+            throw new ValidationException("La catégorie de l'acte est obligatoire.");
+        }
+        if (acte.getTarifBase() == null || acte.getTarifBase().compareTo(java.math.BigDecimal.ZERO) < 0) {
+            throw new ValidationException("Le tarif de base doit être positif ou nul.");
+        }
+    }
+
     /**
      * Crée et exporte en PDF une ordonnance médicale pour une consultation donnée.
      */

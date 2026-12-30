@@ -7,7 +7,9 @@ import ma.emsi.dentagest.util.DatabaseConnection;
 
 import java.sql.*;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -149,7 +151,19 @@ public class ActeDAOImpl implements ActeDAO {
         }
     }
 
-    private Acte mapRow(ResultSet rs) throws SQLException {
+    static Map<Integer, Acte> loadMap(Connection conn) throws SQLException {
+        Map<Integer, Acte> map = new HashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                Acte a = mapRow(rs);
+                map.put(a.getId(), a);
+            }
+        }
+        return map;
+    }
+
+    private static Acte mapRow(ResultSet rs) throws SQLException {
         return new Acte(
                 rs.getInt("id"),
                 rs.getString("code"),

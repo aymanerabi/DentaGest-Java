@@ -7,7 +7,9 @@ import ma.emsi.dentagest.util.DatabaseConnection;
 import java.sql.*;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -38,7 +40,7 @@ public class PatientDAOImpl implements PatientDAO {
     private static final String SQL_UPDATE = """
             UPDATE patient SET numero_dossier = ?, nom = ?, prenom = ?, cin = ?, date_naissance = ?,
                                sexe = ?, telephone = ?, email = ?, adresse = ?, groupe_sanguin = ?,
-                               assurance = ?, antecedents_medicaux = ?, allergies = ?
+                               assurance = ?, antecedents_medicaux = ?, allergies = ?, archive = ?
             WHERE id = ?
             """;
 
@@ -162,7 +164,8 @@ public class PatientDAOImpl implements PatientDAO {
         try (Connection conn = DatabaseConnection.getConnection();
              PreparedStatement ps = conn.prepareStatement(SQL_UPDATE)) {
             remplirParametres(ps, patient);
-            ps.setInt(14, patient.getId());
+            ps.setBoolean(14, patient.isArchive());
+            ps.setInt(15, patient.getId());
             ps.executeUpdate();
             return patient;
         } catch (SQLException e) {
@@ -202,10 +205,22 @@ public class PatientDAOImpl implements PatientDAO {
         ps.setString(13, p.getAllergies());
     }
 
-    private Patient mapRow(ResultSet rs) throws SQLException {
+    static Map<Integer, Patient> loadMap(Connection conn) throws SQLException {
+        Map<Integer, Patient> map = new HashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                Patient p = mapRow(rs);
+                map.put(p.getId(), p);
+            }
+        }
+        return map;
+    }
+
+    private static Patient mapRow(ResultSet rs) throws SQLException {
         Date dn = rs.getDate("date_naissance");
         Date di = rs.getDate("date_inscription");
-        return new Patient(
+        Patient p = new Patient(
                 rs.getInt("id"),
                 rs.getString("numero_dossier"),
                 rs.getString("nom"),
@@ -222,5 +237,7 @@ public class PatientDAOImpl implements PatientDAO {
                 rs.getString("allergies"),
                 di != null ? di.toLocalDate() : LocalDate.now()
         );
+        p.setArchive(rs.getBoolean("archive"));
+        return p;
     }
 }

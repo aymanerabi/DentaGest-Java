@@ -2,10 +2,14 @@ package ma.emsi.dentagest.util;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Properties;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 
 /**
  * Gestionnaire centralisé des connexions JDBC réelles pour DentaGest.
@@ -48,6 +52,9 @@ public final class DatabaseConnection {
     private static String localDriver = "org.h2.Driver";
 
     private static final String TEST_URL = "jdbc:h2:mem:dentagest_test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1";
+
+    private static final int POOL_CAPACITY = 8;
+    private static final BlockingQueue<Connection> POOL = new ArrayBlockingQueue<>(POOL_CAPACITY);
 
     private static volatile EngineMode activeMode = null;
     private static volatile boolean localSchemaInitialized = false;
@@ -109,8 +116,7 @@ public final class DatabaseConnection {
     }
 
     private static synchronized void ensureLocalSchemaInitialized() {
-        java.io.File dbFile = new java.io.File("data/dentagest.mv.db");
-        if (localSchemaInitialized && dbFile.exists() && dbFile.length() > 16384) {
+        if (localSchemaInitialized) {
             return;
         }
         try (Connection conn = DriverManager.getConnection(localUrl, localUser, localPassword)) {
@@ -121,11 +127,7 @@ public final class DatabaseConnection {
         }
     }
 
-    /**
-     * Ouvre et retourne une connexion JDBC réelle vers la base active (MySQL 8 ou H2 local persistant).
-     */
-    public static Connection getConnection() throws SQLException {
-        resolveEngineIfNeeded();
+    private static Connection openRawConnection() throws SQLException {
         return switch (activeMode) {
             case MYSQL -> DriverManager.getConnection(mysqlUrl, mysqlUser, mysqlPassword);
             case LOCAL_H2 -> {
@@ -136,10 +138,102 @@ public final class DatabaseConnection {
         };
     }
 
+    private static Connection acquirePooledConnection() throws SQLException {
+        Connection raw;
+        while ((raw = POOL.poll()) != null) {
+            try {
+                if (!raw.isClosed() && raw.isValid(1)) {
+                    if (!raw.getAutoCommit()) {
+                        raw.setAutoCommit(true);
+                    }
+                    return wrapPooledConnection(raw);
+                }
+            } catch (SQLException ignored) {
+            }
+            closeQuietly(raw);
+        }
+        return wrapPooledConnection(openRawConnection());
+    }
+
+    private static Connection wrapPooledConnection(Connection raw) {
+        final boolean[] returned = {false};
+        return (Connection) Proxy.newProxyInstance(
+                DatabaseConnection.class.getClassLoader(),
+                new Class<?>[]{Connection.class},
+                (proxy, method, args) -> {
+                    String name = method.getName();
+                    if ("close".equals(name)) {
+                        if (!returned[0]) {
+                            returned[0] = true;
+                            releaseConnection(raw);
+                        }
+                        return null;
+                    }
+                    if ("isClosed".equals(name)) {
+                        return returned[0] || raw.isClosed();
+                    }
+                    if (returned[0]) {
+                        throw new SQLException("Connexion déjà retournée au pool.");
+                    }
+                    try {
+                        return method.invoke(raw, args);
+                    } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                }
+        );
+    }
+
+    private static void releaseConnection(Connection raw) {
+        try {
+            if (raw.isClosed()) {
+                return;
+            }
+            if (!raw.getAutoCommit()) {
+                try {
+                    raw.rollback();
+                } catch (SQLException ignored) {
+                }
+                raw.setAutoCommit(true);
+            }
+            if (!POOL.offer(raw)) {
+                closeQuietly(raw);
+            }
+        } catch (SQLException e) {
+            closeQuietly(raw);
+        }
+    }
+
+    private static void drainPool() {
+        Connection raw;
+        while ((raw = POOL.poll()) != null) {
+            closeQuietly(raw);
+        }
+    }
+
+    private static void closeQuietly(Connection conn) {
+        if (conn != null) {
+            try {
+                conn.close();
+            } catch (SQLException ignored) {
+            }
+        }
+    }
+
+    /**
+     * Ouvre et retourne une connexion JDBC réelle vers la base active (MySQL 8 ou H2 local persistant),
+     * réutilisée depuis un pool léger afin d'éviter le coût d'ouverture/fermeture à chaque requête.
+     */
+    public static Connection getConnection() throws SQLException {
+        resolveEngineIfNeeded();
+        return acquirePooledConnection();
+    }
+
     /**
      * Configure une base SQL H2 isolée et réinitialisée pour l'exécution des tests unitaires JUnit 5.
      */
     public static synchronized void useTestDatabaseAndReset() {
+        drainPool();
         activeMode = EngineMode.TEST_H2;
         try (Connection conn = DriverManager.getConnection(TEST_URL, "sa", "")) {
             DatabaseInitializer.resetAndSeedForTests(conn);
@@ -170,6 +264,7 @@ public final class DatabaseConnection {
     }
 
     public static synchronized boolean resetAndCheckConnection() {
+        drainPool();
         activeMode = null;
         localSchemaInitialized = false;
         return isDatabaseAvailable();

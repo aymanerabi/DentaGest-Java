@@ -27,46 +27,47 @@ import java.util.Locale;
 public final class Theme {
 
     // =========================================================================
-    // 1. PALETTE CHROMATIQUE CLINICAL SLATE & DEEP TEAL
+    // 1. PALETTE CHROMATIQUE — NORDIC DENTAL TEAL & MIDNIGHT SLATE (60-30-10)
     // =========================================================================
-    public static final Color PRIMARY = new Color(15, 118, 110);          // #0F766E
-    public static final Color PRIMARY_HOVER = new Color(17, 94, 89);      // #115E59
-    public static final Color PRIMARY_PRESSED = new Color(19, 78, 74);    // #134E4A
-    public static final Color PRIMARY_DARK = new Color(11, 37, 35);       // #0B2523
-    public static final Color PRIMARY_SOFT = new Color(240, 253, 250);    // #F0FDFA
-    public static final Color PRIMARY_TINT = new Color(204, 251, 241);    // #CCFBF1
+    public static final Color PRIMARY = new Color(13, 110, 110);          // #0D6E6E (AAA contrast)
+    public static final Color PRIMARY_HOVER = new Color(10, 86, 86);      // #0A5656
+    public static final Color PRIMARY_PRESSED = new Color(7, 62, 62);     // #073E3E
+    public static final Color PRIMARY_DARK = new Color(9, 32, 34);        // #092022
+    public static final Color PRIMARY_SOFT = new Color(230, 244, 243);    // #E6F4F3
+    public static final Color PRIMARY_TINT = new Color(178, 223, 221);    // #B2DFDD
 
-    public static final Color ACCENT = new Color(217, 119, 6);            // #D97706
-    public static final Color SUCCESS = new Color(5, 150, 105);           // #059669
-    public static final Color WARNING = new Color(217, 119, 6);           // #D97706
-    public static final Color DANGER = new Color(220, 38, 38);            // #DC2626
+    public static final Color ACCENT = new Color(2, 132, 199);            // #0284C7 (Clinical Sky)
+    public static final Color SUCCESS = new Color(5, 136, 94);            // #05885E
+    public static final Color WARNING = new Color(202, 112, 8);           // #CA7008
+    public static final Color DANGER = new Color(205, 34, 46);            // #CD222E
     public static final Color DANGER_BG = new Color(254, 242, 242);       // #FEF2F2
     public static final Color DANGER_HOVER = new Color(254, 226, 226);    // #FEE2E2
-    public static final Color DANGER_BORDER = new Color(252, 165, 165);   // #FCA5A5
+    public static final Color DANGER_BORDER = new Color(248, 178, 180);   // #F8B2B4
 
-    public static final Color BG_LIGHT = new Color(248, 250, 252);        // #F8FAFC
-    public static final Color CARD_BG = Color.WHITE;                      // #FFFFFF
+    // 60% Canvas (noticeable figure-ground separation from crisp white cards)
+    public static final Color BG_LIGHT = new Color(241, 245, 249);        // #F1F5F9
+    public static final Color CARD_BG = Color.WHITE;                      // #FFFFFF (30%)
     public static final Color CARD_FOOTER_BG = new Color(248, 250, 252);  // #F8FAFC
-    public static final Color SUBTLE_BG = new Color(241, 245, 249);       // #F1F5F9
-    public static final Color SUBTLE_HOVER = new Color(226, 232, 240);    // #E2E8F0
-    public static final Color ROW_HOVER_BG = new Color(248, 250, 252);    // #F8FAFC
-    public static final Color ROW_SELECTION_BG = new Color(240, 253, 250);// #F0FDFA
-    public static final Color TABLE_GRID = new Color(241, 245, 249);      // #F1F5F9
+    public static final Color SUBTLE_BG = new Color(234, 240, 246);       // #EAF0F6
+    public static final Color SUBTLE_HOVER = new Color(221, 229, 238);    // #DDE5EE
+    public static final Color ROW_HOVER_BG = new Color(245, 249, 252);    // #F5F9FC
+    public static final Color ROW_SELECTION_BG = new Color(230, 244, 243);// #E6F4F3
+    public static final Color TABLE_GRID = new Color(232, 238, 244);      // #E8EEF4
 
     public static final Color TEXT_DARK = new Color(15, 23, 42);          // #0F172A
     public static final Color TEXT_SECONDARY = new Color(51, 65, 85);     // #334155
     public static final Color TEXT_MUTED = new Color(100, 116, 139);      // #64748B
-    public static final Color BORDER_COLOR = new Color(226, 232, 240);    // #E2E8F0
-    public static final Color INPUT_BORDER = new Color(203, 213, 225);    // #CBD5E1
+    public static final Color BORDER_COLOR = new Color(222, 229, 237);    // #DEE5ED
+    public static final Color INPUT_BORDER = new Color(196, 208, 222);    // #C4D0DE
 
-    // Pastilles de statut
-    public static final Color BADGE_SUCCESS_BG = new Color(236, 253, 245);
-    public static final Color BADGE_SUCCESS_FG = new Color(4, 120, 87);
-    public static final Color BADGE_WARNING_BG = new Color(255, 251, 235);
-    public static final Color BADGE_WARNING_FG = new Color(180, 83, 9);
-    public static final Color BADGE_DANGER_BG = new Color(254, 242, 242);
-    public static final Color BADGE_DANGER_FG = new Color(185, 28, 28);
-    public static final Color BADGE_NEUTRAL_BG = new Color(241, 245, 249);
+    // Pastilles de statut sémantiques (contraste WCAG AA+)
+    public static final Color BADGE_SUCCESS_BG = new Color(229, 248, 241);
+    public static final Color BADGE_SUCCESS_FG = new Color(4, 108, 78);
+    public static final Color BADGE_WARNING_BG = new Color(254, 244, 222);
+    public static final Color BADGE_WARNING_FG = new Color(161, 80, 7);
+    public static final Color BADGE_DANGER_BG = new Color(254, 235, 236);
+    public static final Color BADGE_DANGER_FG = new Color(171, 24, 34);
+    public static final Color BADGE_NEUTRAL_BG = new Color(236, 241, 246);
     public static final Color BADGE_NEUTRAL_FG = new Color(51, 65, 85);
 
     // =========================================================================
@@ -80,9 +81,9 @@ public final class Theme {
     public static final int SPACE_2XL = 24;
     public static final int SPACE_3XL = 32;
 
-    public static final int RADIUS_SM = 6;
-    public static final int RADIUS_MD = 8;
-    public static final int RADIUS_LG = 12;
+    public static final int RADIUS_SM = 7;
+    public static final int RADIUS_MD = 10;
+    public static final int RADIUS_LG = 14;
 
     // =========================================================================
     // 3. TYPOGRAPHIE UNIFIÉE PLUS JAKARTA SANS
@@ -371,17 +372,34 @@ public final class Theme {
      */
     public static RoundedPanel createKpiCard(String title, JLabel valueLabel, JLabel metaLabel,
                                              VectorIcons.Type iconType, Color accentColor) {
-        RoundedPanel card = new RoundedPanel(new BorderLayout(0, 6), RADIUS_LG, CARD_BG, BORDER_COLOR);
-        card.setBorder(BorderFactory.createEmptyBorder(16, 18, 16, 18));
+        Color accent = accentColor != null ? accentColor : PRIMARY;
+        RoundedPanel card = new RoundedPanel(new BorderLayout(0, 8), RADIUS_LG, CARD_BG, BORDER_COLOR);
+        card.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(3, 0, 0, 0, new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 185)),
+                BorderFactory.createEmptyBorder(15, 20, 16, 20)
+        ));
 
+        JPanel topRow = new JPanel(new BorderLayout(8, 0));
+        topRow.setOpaque(false);
         JLabel lblTitle = new JLabel(title);
         lblTitle.setFont(FONT_META_SEMIBOLD);
         lblTitle.setForeground(TEXT_MUTED);
+        topRow.add(lblTitle, BorderLayout.CENTER);
 
-        valueLabel.setFont(FONT_KPI_VALUE);
+        if (iconType != null) {
+            JLabel iconPill = new JLabel(VectorIcons.of(iconType, 16, accent));
+            iconPill.setPreferredSize(new Dimension(28, 28));
+            iconPill.setHorizontalAlignment(SwingConstants.CENTER);
+            RoundedPanel iconBg = new RoundedPanel(new BorderLayout(), 8,
+                    new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 22), null);
+            iconBg.add(iconPill, BorderLayout.CENTER);
+            topRow.add(iconBg, BorderLayout.EAST);
+        }
+
+        valueLabel.setFont(FONT_KPI_VALUE.deriveFont(25f));
         valueLabel.setForeground(TEXT_DARK);
 
-        card.add(lblTitle, BorderLayout.NORTH);
+        card.add(topRow, BorderLayout.NORTH);
         card.add(valueLabel, BorderLayout.CENTER);
 
         if (metaLabel != null) {
@@ -402,7 +420,7 @@ public final class Theme {
      */
     public static void styleTable(JTable table) {
         table.setFont(FONT_UI_REGULAR);
-        table.setRowHeight(46);
+        table.setRowHeight(50);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setSelectionBackground(ROW_SELECTION_BG);
         table.setSelectionForeground(TEXT_DARK);

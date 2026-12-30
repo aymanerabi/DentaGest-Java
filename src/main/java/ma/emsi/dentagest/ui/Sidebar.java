@@ -39,7 +39,7 @@ public class Sidebar extends JPanel {
 
         add(buildBrandHeader(), BorderLayout.NORTH);
         add(buildNavigationList(authService, utilisateurConnecte), BorderLayout.CENTER);
-        add(buildUserFooter(utilisateurConnecte, onLogout), BorderLayout.SOUTH);
+        add(buildUserFooter(authService, utilisateurConnecte, onLogout), BorderLayout.SOUTH);
     }
 
     /**
@@ -105,31 +105,73 @@ public class Sidebar extends JPanel {
         navList.setOpaque(false);
         navList.setLayout(new BoxLayout(navList, BoxLayout.Y_AXIS));
 
-        navList.add(createSectionLabel("CLINIQUE"));
-        navList.add(Box.createVerticalStrut(6));
+        String defaultCard = authService.getModuleAccueil(utilisateurConnecte);
+        boolean isDentiste = utilisateurConnecte.getRole() == RoleUtilisateur.DENTISTE;
+        boolean canEditPatients = authService.peutModifierModule(utilisateurConnecte, "PATIENTS");
+        boolean canEditAgenda = authService.peutModifierModule(utilisateurConnecte, "AGENDA");
+        boolean canEditCaisse = authService.peutModifierModule(utilisateurConnecte, "CAISSE");
 
-        addNavItem(navList, "Tableau de bord", VectorIcons.Type.DASHBOARD,
-                "DASHBOARD", "Tableau de bord", true);
-        addNavItem(navList, "Dossiers patients", VectorIcons.Type.PATIENTS,
-                "PATIENTS", "Dossiers patients", false);
-        addNavItem(navList, "Agenda & Rendez-vous", VectorIcons.Type.AGENDA,
-                "AGENDA", "Agenda & Rendez-vous", false);
+        boolean hasClinique = authService.aAccesAuModule(utilisateurConnecte, "DASHBOARD")
+                || authService.aAccesAuModule(utilisateurConnecte, "PATIENTS")
+                || authService.aAccesAuModule(utilisateurConnecte, "AGENDA")
+                || authService.aAccesAuModule(utilisateurConnecte, "CONSULTATIONS");
 
-        if (authService.aAccesAuModule(utilisateurConnecte, "CONSULTATIONS")) {
-            addNavItem(navList, "Consultations & PDF", VectorIcons.Type.CONSULTATION,
-                    "CONSULTATIONS", "Consultations & Documents PDF", false);
+        if (hasClinique) {
+            navList.add(createSectionLabel("CLINIQUE"));
+            navList.add(Box.createVerticalStrut(6));
+
+            if (authService.aAccesAuModule(utilisateurConnecte, "DASHBOARD")) {
+                addNavItem(navList, isDentiste ? "Mon activité" : "Tableau de bord", VectorIcons.Type.DASHBOARD,
+                        "DASHBOARD", isDentiste ? "Tableau de bord · Mon activité" : "Tableau de bord",
+                        "DASHBOARD".equals(defaultCard));
+            }
+            if (authService.aAccesAuModule(utilisateurConnecte, "PATIENTS")) {
+                addNavItem(navList, canEditPatients ? "Dossiers patients" : "Patients (lecture)", VectorIcons.Type.PATIENTS,
+                        "PATIENTS", canEditPatients ? "Dossiers patients" : "Dossiers patients (Consultation)",
+                        "PATIENTS".equals(defaultCard));
+            }
+            if (authService.aAccesAuModule(utilisateurConnecte, "AGENDA")) {
+                String label = isDentiste ? "Mon agenda"
+                        : (canEditAgenda ? "Agenda & Rendez-vous" : "Agenda (lecture)");
+                String title = isDentiste ? "Mon agenda & Rendez-vous"
+                        : (canEditAgenda ? "Agenda & Rendez-vous" : "Agenda & Rendez-vous (Consultation)");
+                addNavItem(navList, label, VectorIcons.Type.AGENDA,
+                        "AGENDA", title, "AGENDA".equals(defaultCard));
+            }
+            if (authService.aAccesAuModule(utilisateurConnecte, "CONSULTATIONS")) {
+                addNavItem(navList, "Consultations & PDF", VectorIcons.Type.CONSULTATION,
+                        "CONSULTATIONS", "Consultations & Documents PDF",
+                        "CONSULTATIONS".equals(defaultCard));
+            }
         }
 
-        navList.add(Box.createVerticalStrut(14));
-        navList.add(createSectionLabel("GESTION"));
-        navList.add(Box.createVerticalStrut(6));
+        boolean hasGestion = authService.aAccesAuModule(utilisateurConnecte, "CAISSE")
+                || authService.aAccesAuModule(utilisateurConnecte, "CATALOGUE")
+                || authService.aAccesAuModule(utilisateurConnecte, "ADMIN");
 
-        addNavItem(navList, "Facturation & Caisse", VectorIcons.Type.CAISSE,
-                "CAISSE", "Facturation & Caisse", false);
+        if (hasGestion) {
+            if (hasClinique) {
+                navList.add(Box.createVerticalStrut(14));
+            }
+            navList.add(createSectionLabel("GESTION"));
+            navList.add(Box.createVerticalStrut(6));
 
-        if (utilisateurConnecte.getRole() == RoleUtilisateur.ADMINISTRATEUR) {
-            addNavItem(navList, "Comptes & Sécurité", VectorIcons.Type.SHIELD,
-                    "ADMIN", "Comptes & Sécurité", false);
+            if (authService.aAccesAuModule(utilisateurConnecte, "CAISSE")) {
+                addNavItem(navList, canEditCaisse ? "Facturation & Caisse" : "Caisse (lecture)", VectorIcons.Type.CAISSE,
+                        "CAISSE", canEditCaisse ? "Facturation & Caisse" : "Facturation & Caisse (Consultation)",
+                        "CAISSE".equals(defaultCard));
+            }
+            if (authService.aAccesAuModule(utilisateurConnecte, "CATALOGUE")) {
+                boolean canEditCat = authService.peutModifierModule(utilisateurConnecte, "CATALOGUE");
+                addNavItem(navList, canEditCat ? "Catalogue des actes" : "Tarifs (lecture)", VectorIcons.Type.CONSULTATION,
+                        "CATALOGUE", canEditCat ? "Catalogue des actes et tarifs" : "Catalogue des actes (Consultation)",
+                        "CATALOGUE".equals(defaultCard));
+            }
+            if (authService.aAccesAuModule(utilisateurConnecte, "ADMIN")) {
+                addNavItem(navList, "Comptes & Sécurité", VectorIcons.Type.SHIELD,
+                        "ADMIN", "Comptes & Sécurité",
+                        "ADMIN".equals(defaultCard));
+            }
         }
 
         return navList;
@@ -161,7 +203,7 @@ public class Sidebar extends JPanel {
         parent.add(Box.createVerticalStrut(4));
     }
 
-    private JPanel buildUserFooter(Utilisateur utilisateurConnecte, Runnable onLogout) {
+    private JPanel buildUserFooter(AuthentificationService authService, Utilisateur utilisateurConnecte, Runnable onLogout) {
         JPanel bottomBox = new JPanel(new BorderLayout(0, 12));
         bottomBox.setOpaque(false);
         bottomBox.setBorder(BorderFactory.createCompoundBorder(
@@ -192,6 +234,16 @@ public class Sidebar extends JPanel {
         userRow.add(userInfo, BorderLayout.CENTER);
         bottomBox.add(userRow, BorderLayout.NORTH);
 
+        JPanel actions = new JPanel(new GridLayout(2, 1, 0, 6));
+        actions.setOpaque(false);
+
+        RoundedButton btnPass = new RoundedButton(
+                "Mot de passe",
+                VectorIcons.Type.SHIELD,
+                RoundedButton.Variant.GHOST
+        ).withFont(Theme.FONT_SMALL_MEDIUM).withCompactPadding(5, 10);
+        btnPass.addActionListener(e -> ouvrirDialogueChangementMotDePasse(authService, utilisateurConnecte));
+
         RoundedButton btnLogout = new RoundedButton(
                 "Déconnexion",
                 VectorIcons.Type.LOGOUT,
@@ -202,9 +254,68 @@ public class Sidebar extends JPanel {
                 onLogout.run();
             }
         });
-        bottomBox.add(btnLogout, BorderLayout.SOUTH);
+
+        actions.add(btnPass);
+        actions.add(btnLogout);
+        bottomBox.add(actions, BorderLayout.SOUTH);
 
         return bottomBox;
+    }
+
+    private void ouvrirDialogueChangementMotDePasse(AuthentificationService authService, Utilisateur user) {
+        ModernDialog dlg = new ModernDialog(this, "Changer mon mot de passe",
+                "Sécurité du compte · Hachage SHA-256 (EF-03 / RG-08)", 420, 320);
+
+        JPanel form = new JPanel(new GridLayout(0, 1, 0, 8));
+        form.setOpaque(false);
+
+        JPasswordField txtOld = new JPasswordField();
+        JPasswordField txtNew = new JPasswordField();
+        JPasswordField txtConfirm = new JPasswordField();
+
+        for (JPasswordField pf : new JPasswordField[]{txtOld, txtNew, txtConfirm}) {
+            pf.setFont(Theme.FONT_UI_REGULAR);
+            pf.setPreferredSize(new Dimension(280, 36));
+        }
+
+        form.add(labelWrap("Mot de passe actuel *", txtOld));
+        form.add(labelWrap("Nouveau mot de passe (min. 4 car.) *", txtNew));
+        form.add(labelWrap("Confirmer le nouveau mot de passe *", txtConfirm));
+
+        dlg.setBody(form);
+        RoundedButton btnCancel = new RoundedButton("Annuler", RoundedButton.Variant.SECONDARY);
+        btnCancel.addActionListener(e -> dlg.dispose());
+        RoundedButton btnSave = new RoundedButton("Mettre à jour", RoundedButton.Variant.PRIMARY);
+        dlg.addFooterButton(btnCancel);
+        dlg.addFooterButton(btnSave);
+
+        btnSave.addActionListener(e -> {
+            String oldP = new String(txtOld.getPassword());
+            String newP = new String(txtNew.getPassword());
+            String confP = new String(txtConfirm.getPassword());
+            if (!newP.equals(confP)) {
+                dlg.showError("Les nouveaux mots de passe ne correspondent pas.");
+                return;
+            }
+            try {
+                authService.changerMotDePasse(user.getId(), oldP, newP);
+                dlg.dispose();
+                JOptionPane.showMessageDialog(this,
+                        "Votre mot de passe a été modifié avec succès.",
+                        "Mot de passe mis à jour", JOptionPane.INFORMATION_MESSAGE);
+            } catch (Exception ex) {
+                dlg.showError(ex.getMessage());
+            }
+        });
+        dlg.setVisible(true);
+    }
+
+    private static JPanel labelWrap(String label, JComponent field) {
+        JPanel p = new JPanel(new BorderLayout(0, 4));
+        p.setOpaque(false);
+        p.add(Theme.createFormLabel(label), BorderLayout.NORTH);
+        p.add(field, BorderLayout.CENTER);
+        return p;
     }
 
     private static final class NavButton extends JButton {

@@ -49,8 +49,9 @@ public class AdminPanel extends JPanel {
     };
     private final JTable tableUsers = new JTable(model);
 
-    private final RoundedPanel detailDrawer = new RoundedPanel(new BorderLayout(), Theme.RADIUS_LG, Theme.CARD_BG, Theme.BORDER_COLOR);
-    private final JPanel workspace = new JPanel(new BorderLayout(16, 0));
+    private final JPanel detailDrawer = new JPanel(new BorderLayout());
+    private final CardLayout workspaceCards = new CardLayout();
+    private final JPanel workspace = new JPanel(workspaceCards);
 
     private List<Utilisateur> cacheUsers = new ArrayList<>();
     private List<Utilisateur> filteredUsers = new ArrayList<>();
@@ -122,12 +123,10 @@ public class AdminPanel extends JPanel {
                 null
         );
 
-        detailDrawer.setPreferredSize(new Dimension(350, 0));
-        detailDrawer.setVisible(false);
-
         workspace.setOpaque(false);
-        workspace.add(tableCard, BorderLayout.CENTER);
-        workspace.add(detailDrawer, BorderLayout.EAST);
+        workspace.add(tableCard, "LIST");
+        workspace.add(detailDrawer, "DETAIL");
+        workspaceCards.show(workspace, "LIST");
         add(workspace, BorderLayout.CENTER);
 
         Theme.onTextChanged(txtRecherche, this::appliquerFiltres);
@@ -161,93 +160,73 @@ public class AdminPanel extends JPanel {
     private void ouvrirTiroirUtilisateur(Utilisateur u) {
         this.selectedUser = u;
         detailDrawer.removeAll();
+        detailDrawer.setOpaque(false);
 
-        JPanel content = new JPanel();
-        content.setOpaque(false);
-        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-        content.setBorder(BorderFactory.createEmptyBorder(16, 18, 16, 18));
-
-        JPanel top = new JPanel(new BorderLayout(10, 0));
-        top.setOpaque(false);
-        top.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        JPanel titles = new JPanel(new GridLayout(2, 1, 0, 2));
-        titles.setOpaque(false);
-        JLabel lblNom = new JLabel(u.getNomComplet());
-        lblNom.setFont(Theme.FONT_SECTION_TITLE.deriveFont(15.5f));
-        lblNom.setForeground(Theme.TEXT_DARK);
-        JLabel lblLogin = new JLabel("@" + u.getUsername());
-        lblLogin.setFont(Theme.FONT_META);
-        lblLogin.setForeground(Theme.TEXT_MUTED);
-        titles.add(lblNom);
-        titles.add(lblLogin);
-
-        RoundedButton btnClose = new RoundedButton("", VectorIcons.Type.CLOSE, RoundedButton.Variant.GHOST)
-                .withCompactPadding(5, 7);
-        btnClose.addActionListener(e -> fermerTiroir());
-
-        top.add(new AvatarCircle(u.getNomComplet(), 40), BorderLayout.WEST);
-        top.add(titles, BorderLayout.CENTER);
-        top.add(btnClose, BorderLayout.EAST);
-        content.add(top);
-        content.add(Box.createVerticalStrut(12));
-
-        JPanel pills = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        pills.setOpaque(false);
-        pills.setAlignmentX(Component.LEFT_ALIGNMENT);
-        pills.add(new PillBadge(u.getRole().getLibelle(), PillBadge.Tone.PRIMARY, true));
-        pills.add(new PillBadge(u.isActif() ? "Actif" : "Désactivé",
-                u.isActif() ? PillBadge.Tone.SUCCESS : PillBadge.Tone.DANGER, true));
-        content.add(pills);
-        content.add(Box.createVerticalStrut(12));
-
-        addRow(content, "N° CIN", u.getCin());
-        addRow(content, "Téléphone", u.getTelephone());
-        addRow(content, "Email", u.getEmail() != null && !u.getEmail().isBlank() ? u.getEmail() : "Non renseigné");
-        if (u instanceof Dentiste d) {
-            addRow(content, "Spécialité", d.getSpecialite());
-            addRow(content, "N° Ordre ONMD", d.getNumeroOrdre());
-        } else if (u instanceof Secretaire s) {
-            addRow(content, "Poste", s.getPoste());
-        }
-        addRow(content, "Créé le", u.getDateCreation() != null ? u.getDateCreation().format(FMT_DT) : "-");
-        addRow(content, "Sécurité mot de passe", "Empreinte SHA-256 protégée (RG-08)");
-
-        content.add(Box.createVerticalStrut(16));
+        JPanel badges = DetailPageLayout.createBadgeRow(
+                new PillBadge(u.getRole().getLibelle(), PillBadge.Tone.PRIMARY, true),
+                new PillBadge(u.isActif() ? "Actif" : "Désactivé",
+                        u.isActif() ? PillBadge.Tone.SUCCESS : PillBadge.Tone.DANGER, true)
+        );
 
         boolean isSelf = utilisateurConnecte != null && Objects.equals(utilisateurConnecte.getId(), u.getId());
-
-        RoundedButton btnResetPwd = new RoundedButton("Réinitialiser le mot de passe",
-                VectorIcons.Type.KEY, RoundedButton.Variant.SECONDARY);
-        btnResetPwd.setAlignmentX(Component.LEFT_ALIGNMENT);
-        btnResetPwd.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+        JPanel rightActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        rightActions.setOpaque(false);
+        RoundedButton btnResetPwd = new RoundedButton("Réinitialiser mot de passe",
+                VectorIcons.Type.KEY, RoundedButton.Variant.SECONDARY).withCompactPadding(7, 12);
         btnResetPwd.addActionListener(e -> ouvrirDialogueResetMdp(u));
-        content.add(btnResetPwd);
-        content.add(Box.createVerticalStrut(8));
+        rightActions.add(btnResetPwd);
 
         if (!isSelf) {
             RoundedButton btnToggle = new RoundedButton(
-                    u.isActif() ? "Désactiver le compte" : "Réactiver le compte",
+                    u.isActif() ? "Désactiver" : "Réactiver",
                     u.isActif() ? VectorIcons.Type.BAN : VectorIcons.Type.CHECK,
                     u.isActif() ? RoundedButton.Variant.DANGER : RoundedButton.Variant.SOFT_PRIMARY
-            );
-            btnToggle.setAlignmentX(Component.LEFT_ALIGNMENT);
-            btnToggle.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+            ).withCompactPadding(7, 12);
             btnToggle.addActionListener(e -> basculerActif(u));
-            content.add(btnToggle);
-            content.add(Box.createVerticalStrut(8));
+            rightActions.add(btnToggle);
 
-            RoundedButton btnDel = new RoundedButton("Supprimer le compte", VectorIcons.Type.TRASH, RoundedButton.Variant.DANGER);
-            btnDel.setAlignmentX(Component.LEFT_ALIGNMENT);
-            btnDel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
+            RoundedButton btnDel = new RoundedButton("Supprimer", VectorIcons.Type.TRASH, RoundedButton.Variant.DANGER)
+                    .withCompactPadding(7, 12);
             btnDel.addActionListener(e -> supprimerUtilisateur(u));
-            content.add(btnDel);
+            rightActions.add(btnDel);
         }
 
-        content.add(Box.createVerticalGlue());
+        RoundedPanel header = DetailPageLayout.buildHeader(
+                new AvatarCircle(u.getNomComplet(), 44),
+                u.getNomComplet(),
+                "@" + u.getUsername(),
+                badges,
+                rightActions,
+                this::fermerTiroir
+        );
 
-        detailDrawer.add(Theme.createScrollPane(content), BorderLayout.CENTER);
-        detailDrawer.setVisible(true);
+        String extraLabel = u instanceof Dentiste ? "Spécialité" : (u instanceof Secretaire ? "Poste" : "Niveau d'accès");
+        String extraVal = u instanceof Dentiste d ? d.getSpecialite()
+                : (u instanceof Secretaire s ? s.getPoste() : (u instanceof Administrateur a ? "Niveau " + a.getNiveauAcces() : "—"));
+        String orderVal = u instanceof Dentiste d ? d.getNumeroOrdre() : "—";
+
+        JPanel kv = DetailPageLayout.createKeyValueGrid(new String[][]{
+                {"N° CIN", u.getCin()},
+                {"Téléphone", u.getTelephone()},
+                {"Email", u.getEmail() != null && !u.getEmail().isBlank() ? u.getEmail() : "Non renseigné"},
+                {extraLabel, extraVal},
+                {"N° Ordre ONMD", orderVal},
+                {"Créé le", u.getDateCreation() != null ? u.getDateCreation().format(FMT_DT) : "—"}
+        });
+        RoundedPanel leftCard = DetailPageLayout.createInfoCard("Informations du compte", "Identité et rôle RBAC", Theme.createScrollPane(kv));
+
+        JPanel secPanel = new JPanel(new BorderLayout(0, 12));
+        secPanel.setOpaque(false);
+        secPanel.setBorder(BorderFactory.createEmptyBorder(16, 20, 18, 20));
+        secPanel.add(DetailPageLayout.createFieldTile("Sécurité du mot de passe", "Empreinte SHA-256 protégée (RG-08)"), BorderLayout.NORTH);
+        JLabel note = new JLabel("<html><body style='width:240px;'>Les mots de passe ne sont jamais stockés en clair. Seule une réinitialisation par administrateur ou par l'utilisateur lui-même est autorisée.</body></html>");
+        note.setFont(Theme.FONT_META);
+        note.setForeground(Theme.TEXT_MUTED);
+        secPanel.add(note, BorderLayout.CENTER);
+        RoundedPanel rightCard = DetailPageLayout.createInfoCard("Sécurité & accès", "Protection du compte", secPanel);
+
+        detailDrawer.add(DetailPageLayout.buildPage(header, DetailPageLayout.buildTwoColumnBody(leftCard, rightCard)), BorderLayout.CENTER);
+        workspaceCards.show(workspace, "DETAIL");
         workspace.revalidate();
         workspace.repaint();
     }
@@ -286,7 +265,7 @@ public class AdminPanel extends JPanel {
     private void fermerTiroir() {
         selectedUser = null;
         tableUsers.clearSelection();
-        detailDrawer.setVisible(false);
+        workspaceCards.show(workspace, "LIST");
         workspace.revalidate();
         workspace.repaint();
     }

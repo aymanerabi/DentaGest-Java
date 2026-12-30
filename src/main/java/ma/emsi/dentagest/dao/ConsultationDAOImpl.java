@@ -1,15 +1,19 @@
 package ma.emsi.dentagest.dao;
 
 import ma.emsi.dentagest.exception.DataAccessException;
+import ma.emsi.dentagest.model.Acte;
 import ma.emsi.dentagest.model.ActeRealise;
 import ma.emsi.dentagest.model.Consultation;
 import ma.emsi.dentagest.model.Dentiste;
+import ma.emsi.dentagest.model.Patient;
 import ma.emsi.dentagest.util.DatabaseConnection;
 
 import java.sql.*;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -34,6 +38,7 @@ public class ConsultationDAOImpl implements ConsultationDAO {
     private static final String SQL_SELECT_BY_PATIENT = "SELECT * FROM consultation WHERE patient_id = ? ORDER BY date_consultation DESC";
     private static final String SQL_SELECT_BY_DENTISTE = "SELECT * FROM consultation WHERE dentiste_id = ? ORDER BY date_consultation DESC";
     private static final String SQL_SELECT_ACTES_REALISES = "SELECT * FROM acte_realise WHERE consultation_id = ? ORDER BY id ASC";
+    private static final String SQL_SELECT_ALL_ACTES_REALISES = "SELECT * FROM acte_realise ORDER BY id ASC";
 
     private static final String SQL_UPDATE = """
             UPDATE consultation SET rendez_vous_id = ?, patient_id = ?, dentiste_id = ?,
@@ -155,14 +160,8 @@ public class ConsultationDAOImpl implements ConsultationDAO {
 
     @Override
     public List<Consultation> findAll() {
-        List<Consultation> list = new ArrayList<>();
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL);
-             ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                list.add(mapRow(rs));
-            }
-            return list;
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return queryListBatched(conn, SQL_SELECT_ALL, null);
         } catch (SQLException e) {
             throw new DataAccessException("Erreur lors de la récupération des consultations.", e);
         }
@@ -171,16 +170,8 @@ public class ConsultationDAOImpl implements ConsultationDAO {
     @Override
     public List<Consultation> findByPatientId(Integer patientId) {
         if (patientId == null) return List.of();
-        List<Consultation> list = new ArrayList<>();
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_PATIENT)) {
-            ps.setInt(1, patientId);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    list.add(mapRow(rs));
-                }
-            }
-            return list;
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return queryListBatched(conn, SQL_SELECT_BY_PATIENT, patientId);
         } catch (SQLException e) {
             throw new DataAccessException("Erreur lors de la récupération des consultations du patient #" + patientId, e);
         }
@@ -189,41 +180,134 @@ public class ConsultationDAOImpl implements ConsultationDAO {
     @Override
     public List<Consultation> findByDentisteId(Integer dentisteId) {
         if (dentisteId == null) return List.of();
-        List<Consultation> list = new ArrayList<>();
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_DENTISTE)) {
-            ps.setInt(1, dentisteId);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    list.add(mapRow(rs));
-                }
-            }
-            return list;
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return queryListBatched(conn, SQL_SELECT_BY_DENTISTE, dentisteId);
         } catch (SQLException e) {
             throw new DataAccessException("Erreur lors de la récupération des consultations du dentiste #" + dentisteId, e);
         }
+    }
+
+    static Map<Integer, Consultation> loadMap(Connection conn, Map<Integer, Patient> patients) throws SQLException {
+        Map<Integer, Dentiste> dentistes = UtilisateurDAOImpl.loadDentistesMap(conn);
+        Map<Integer, Acte> actes = ActeDAOImpl.loadMap(conn);
+        Map<Integer, List<ActeRealise>> actesByConsult = loadActesRealisesByConsultationMap(conn, actes);
+        Map<Integer, Consultation> map = new HashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                Consultation c = mapBaseRow(rs);
+                wireAssociations(c, patients, dentistes, actesByConsult);
+                map.put(c.getId(), c);
+            }
+        }
+        return map;
+    }
+
+    private List<Consultation> queryListBatched(Connection conn, String sql, Integer param) throws SQLException {
+        List<Consultation> list = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            if (param != null) {
+                ps.setInt(1, param);
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(mapBaseRow(rs));
+                }
+            }
+        }
+        if (list.isEmpty()) {
+            return list;
+        }
+        Map<Integer, Patient> patients = PatientDAOImpl.loadMap(conn);
+        Map<Integer, Dentiste> dentistes = UtilisateurDAOImpl.loadDentistesMap(conn);
+        Map<Integer, Acte> actes = ActeDAOImpl.loadMap(conn);
+        Map<Integer, List<ActeRealise>> actesByConsult = loadActesRealisesByConsultationMap(conn, actes);
+        for (Consultation c : list) {
+            wireAssociations(c, patients, dentistes, actesByConsult);
+        }
+        return list;
+    }
+
+    private static Map<Integer, List<ActeRealise>> loadActesRealisesByConsultationMap(
+            Connection conn, Map<Integer, Acte> actes) throws SQLException {
+        Map<Integer, List<ActeRealise>> map = new HashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL_ACTES_REALISES);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                ActeRealise ar = new ActeRealise(
+                        rs.getInt("id"),
+                        rs.getInt("consultation_id"),
+                        rs.getInt("acte_id"),
+                        rs.getInt("numero_dent"),
+                        rs.getInt("quantite"),
+                        rs.getBigDecimal("prix_applique"),
+                        rs.getString("remarque")
+                );
+                Acte a = actes.get(ar.getActeId());
+                if (a != null) {
+                    ar.setActe(a);
+                }
+                map.computeIfAbsent(ar.getConsultationId(), k -> new ArrayList<>()).add(ar);
+            }
+        }
+        return map;
+    }
+
+    private static Consultation mapBaseRow(ResultSet rs) throws SQLException {
+        int rdvId = rs.getInt("rendez_vous_id");
+        Integer rdvIdObj = rs.wasNull() ? null : rdvId;
+        Timestamp ts = rs.getTimestamp("date_consultation");
+        return new Consultation(
+                rs.getInt("id"),
+                rdvIdObj,
+                rs.getInt("patient_id"),
+                rs.getInt("dentiste_id"),
+                ts != null ? ts.toLocalDateTime() : LocalDateTime.now(),
+                rs.getString("motif"),
+                rs.getString("diagnostic"),
+                rs.getString("observations")
+        );
+    }
+
+    private static void wireAssociations(Consultation c,
+                                         Map<Integer, Patient> patients,
+                                         Map<Integer, Dentiste> dentistes,
+                                         Map<Integer, List<ActeRealise>> actesByConsult) {
+        if (c.getPatientId() != null) {
+            c.setPatient(patients.get(c.getPatientId()));
+        }
+        if (c.getDentisteId() != null) {
+            c.setDentiste(dentistes.get(c.getDentisteId()));
+        }
+        List<ActeRealise> actes = actesByConsult.get(c.getId());
+        c.setActesRealises(actes != null ? new ArrayList<>(actes) : new ArrayList<>());
     }
 
     @Override
     public List<ActeRealise> findActesRealisesByConsultationId(Integer consultationId) {
         if (consultationId == null) return List.of();
         List<ActeRealise> list = new ArrayList<>();
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ACTES_REALISES)) {
-            ps.setInt(1, consultationId);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    ActeRealise ar = new ActeRealise(
-                            rs.getInt("id"),
-                            rs.getInt("consultation_id"),
-                            rs.getInt("acte_id"),
-                            rs.getInt("numero_dent"),
-                            rs.getInt("quantite"),
-                            rs.getBigDecimal("prix_applique"),
-                            rs.getString("remarque")
-                    );
-                    acteDAO.findById(ar.getActeId()).ifPresent(ar::setActe);
-                    list.add(ar);
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            Map<Integer, Acte> actes = ActeDAOImpl.loadMap(conn);
+            try (PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ACTES_REALISES)) {
+                ps.setInt(1, consultationId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        ActeRealise ar = new ActeRealise(
+                                rs.getInt("id"),
+                                rs.getInt("consultation_id"),
+                                rs.getInt("acte_id"),
+                                rs.getInt("numero_dent"),
+                                rs.getInt("quantite"),
+                                rs.getBigDecimal("prix_applique"),
+                                rs.getString("remarque")
+                        );
+                        Acte a = actes.get(ar.getActeId());
+                        if (a != null) {
+                            ar.setActe(a);
+                        }
+                        list.add(ar);
+                    }
                 }
             }
             return list;

@@ -43,6 +43,7 @@ public class PatientPanel extends JPanel {
     private final Consumer<Patient> onScheduleForPatient;
     private final boolean canViewClinicalVisits;
     private final boolean canDeletePatient;
+    private final boolean canEditPatient;
 
     // Barre d'actions toujours visible au-dessus du tableau
     private final ActionBar actionBar = new ActionBar("Cliquez sur un patient dans la liste, puis choisissez une action");
@@ -62,6 +63,7 @@ public class PatientPanel extends JPanel {
     private final JComboBox<String> cbTri = new JComboBox<>(new String[]{
             "Nom (A → Z)", "Nom (Z → A)", "N° Dossier", "Âge croissant", "Âge décroissant"
     });
+    private final JCheckBox chkAfficherArchives = new JCheckBox("Archivés");
     private final PillBadge lblCountBadge = new PillBadge("0 dossier", PillBadge.Tone.NEUTRAL);
 
     private final DefaultTableModel tableModel = new DefaultTableModel(
@@ -74,11 +76,12 @@ public class PatientPanel extends JPanel {
     private final JTable tablePatients = new JTable(tableModel);
 
     // Tiroir contextuel à droite (masqué tant qu'aucun patient n'est sélectionné)
-    private final RoundedPanel detailDrawer = new RoundedPanel(new BorderLayout(0, 0), Theme.RADIUS_LG, Theme.CARD_BG, Theme.BORDER_COLOR);
-    private final JPanel detailHeaderBox = new JPanel(new BorderLayout(10, 8));
+    private final JPanel detailDrawer = new JPanel(new BorderLayout(0, 16));
+    private final JPanel detailHeaderBox = new JPanel(new BorderLayout());
     private SegmentedControl detailTabs;
     private final JPanel detailBody = new JPanel(new BorderLayout());
-    private final JPanel workspacePanel = new JPanel(new BorderLayout(16, 0));
+    private final CardLayout workspaceCards = new CardLayout();
+    private final JPanel workspacePanel = new JPanel(workspaceCards);
 
     private List<RendezVous> currentPatientRdvs = List.of();
     private List<Consultation> currentPatientConsults = List.of();
@@ -91,11 +94,20 @@ public class PatientPanel extends JPanel {
     public PatientPanel(Consumer<String> statusLogger, Runnable onDataChangedCallback,
                         Consumer<Patient> onScheduleForPatient,
                         boolean canViewClinicalVisits, boolean canDeletePatient) {
+        this(statusLogger, onDataChangedCallback, onScheduleForPatient,
+                canViewClinicalVisits, canDeletePatient, true);
+    }
+
+    public PatientPanel(Consumer<String> statusLogger, Runnable onDataChangedCallback,
+                        Consumer<Patient> onScheduleForPatient,
+                        boolean canViewClinicalVisits, boolean canDeletePatient,
+                        boolean canEditPatient) {
         this.statusLogger = statusLogger;
         this.onDataChangedCallback = onDataChangedCallback;
         this.onScheduleForPatient = onScheduleForPatient;
         this.canViewClinicalVisits = canViewClinicalVisits;
         this.canDeletePatient = canDeletePatient;
+        this.canEditPatient = canEditPatient;
         this.detailTabs = canViewClinicalVisits
                 ? new SegmentedControl("Profil", "RDV", "Visites", "Factures")
                 : new SegmentedControl("Profil", "RDV", "Factures");
@@ -132,15 +144,28 @@ public class PatientPanel extends JPanel {
         leftFilters.add(cbFiltreGroupeSanguin);
         leftFilters.add(Theme.createFormLabel("Tri"));
         leftFilters.add(cbTri);
+        chkAfficherArchives.setOpaque(false);
+        chkAfficherArchives.setFont(Theme.FONT_SMALL_MEDIUM);
+        chkAfficherArchives.setForeground(Theme.TEXT_SECONDARY);
+        chkAfficherArchives.addActionListener(e -> appliquerFiltresEtTri());
+        leftFilters.add(chkAfficherArchives);
         leftFilters.add(btnReset);
+
+        RoundedButton btnCsv = new RoundedButton("CSV", VectorIcons.Type.PDF, RoundedButton.Variant.SECONDARY)
+                .withCompactPadding(7, 11);
+        btnCsv.setToolTipText("Exporter la liste des patients au format CSV (EF-27)");
+        btnCsv.addActionListener(e -> exporterPatientsCsv());
 
         RoundedButton btnNouveau = new RoundedButton("Nouveau patient", VectorIcons.Type.PLUS, RoundedButton.Variant.PRIMARY)
                 .withCompactPadding(7, 15);
         btnNouveau.addActionListener(e -> ouvrirDialoguePatient(null));
 
-        JPanel rightCta = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        JPanel rightCta = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         rightCta.setOpaque(false);
-        rightCta.add(btnNouveau);
+        rightCta.add(btnCsv);
+        if (canEditPatient) {
+            rightCta.add(btnNouveau);
+        }
 
         toolbar.add(leftFilters, BorderLayout.CENTER);
         toolbar.add(rightCta, BorderLayout.EAST);
@@ -151,32 +176,46 @@ public class PatientPanel extends JPanel {
         configurerColonnes();
 
         JScrollPane scrollTable = Theme.createScrollPane(tablePatients);
-        actionBar.addAction("Modifier", VectorIcons.Type.EDIT, RoundedButton.Variant.SECONDARY,
-                () -> ouvrirDialoguePatient(selectedPatient));
+        if (canEditPatient) {
+            actionBar.addAction("Modifier", VectorIcons.Type.EDIT, RoundedButton.Variant.SECONDARY,
+                    () -> ouvrirDialoguePatient(selectedPatient));
+        }
         if (onScheduleForPatient != null) {
             actionBar.addAction("Planifier un RDV", VectorIcons.Type.AGENDA, RoundedButton.Variant.SOFT_PRIMARY,
                     () -> onScheduleForPatient.accept(selectedPatient));
+        }
+        if (!canViewClinicalVisits && canEditPatient) {
+            actionBar.addAction("Imprimer ordonnance / certificat", VectorIcons.Type.PDF, RoundedButton.Variant.SECONDARY,
+                    () -> ouvrirDialogueDocumentsImpression(selectedPatient));
+        }
+        if (canEditPatient) {
+            actionBar.addAction("Archiver / Restaurer", VectorIcons.Type.BAN, RoundedButton.Variant.SECONDARY,
+                    () -> basculerArchivage(selectedPatient));
         }
         if (canDeletePatient) {
             actionBar.addAction("Supprimer", VectorIcons.Type.TRASH, RoundedButton.Variant.DANGER,
                     () -> supprimerPatient(selectedPatient));
         }
+        boolean hasAnyAction = canEditPatient || onScheduleForPatient != null || canDeletePatient;
+        JComponent tableBody = hasAnyAction
+                ? ActionBar.wrap(actionBar, scrollTable)
+                : scrollTable;
         RoundedPanel tableCard = Theme.createSectionCard(
                 "Répertoire des dossiers patients",
-                "1. Cliquez sur un patient   2. Utilisez les boutons juste en dessous",
+                hasAnyAction ? "1. Cliquez sur un patient   2. Utilisez les boutons juste en dessous"
+                        : "Cliquez sur un patient pour consulter sa fiche",
                 lblCountBadge,
-                ActionBar.wrap(actionBar, scrollTable),
+                tableBody,
                 null
         );
 
-        // 3. Tiroir contextuel à droite
+        // 3. Vue fiche complète plein écran (remplace la liste sans entassement côte à côte)
         construireTiroirDetail();
-        detailDrawer.setPreferredSize(new Dimension(388, 0));
-        detailDrawer.setVisible(false);
 
         workspacePanel.setOpaque(false);
-        workspacePanel.add(tableCard, BorderLayout.CENTER);
-        workspacePanel.add(detailDrawer, BorderLayout.EAST);
+        workspacePanel.add(tableCard, "LIST");
+        workspacePanel.add(detailDrawer, "DETAIL");
+        workspaceCards.show(workspacePanel, "LIST");
         add(workspacePanel, BorderLayout.CENTER);
 
         // Événements temps réel
@@ -239,111 +278,69 @@ public class PatientPanel extends JPanel {
     }
 
     private void construireTiroirDetail() {
+        detailDrawer.setOpaque(false);
         detailHeaderBox.setOpaque(false);
-        detailHeaderBox.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER_COLOR),
-                BorderFactory.createEmptyBorder(16, 18, 14, 16)
-        ));
 
-        JPanel tabsWrap = new JPanel(new BorderLayout());
+        JPanel tabsWrap = new JPanel(new FlowLayout(FlowLayout.LEFT, 16, 12));
         tabsWrap.setOpaque(false);
-        tabsWrap.setBorder(BorderFactory.createEmptyBorder(12, 16, 8, 16));
-        tabsWrap.add(detailTabs, BorderLayout.CENTER);
+        tabsWrap.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER_COLOR));
+        tabsWrap.add(detailTabs);
         detailTabs.addSelectionListener(idx -> afficherOngletDetail(idx));
 
         detailBody.setOpaque(false);
 
-        JPanel centerStack = new JPanel(new BorderLayout());
-        centerStack.setOpaque(false);
-        centerStack.add(tabsWrap, BorderLayout.NORTH);
-        centerStack.add(detailBody, BorderLayout.CENTER);
+        RoundedPanel bodyCard = new RoundedPanel(new BorderLayout(), Theme.RADIUS_LG, Theme.CARD_BG, Theme.BORDER_COLOR);
+        bodyCard.add(tabsWrap, BorderLayout.NORTH);
+        bodyCard.add(detailBody, BorderLayout.CENTER);
 
         detailDrawer.add(detailHeaderBox, BorderLayout.NORTH);
-        detailDrawer.add(centerStack, BorderLayout.CENTER);
+        detailDrawer.add(bodyCard, BorderLayout.CENTER);
     }
 
     private void ouvrirTiroirPatient(Patient p) {
         this.selectedPatient = p;
         detailHeaderBox.removeAll();
 
-        // Ligne du haut : Avatar + Nom/Dossier + Bouton fermer
-        JPanel top = new JPanel(new BorderLayout(12, 0));
-        top.setOpaque(false);
+        JPanel badges = DetailPageLayout.createBadgeRow(
+                new PillBadge("Sang " + p.getGroupeSanguin(), PillBadge.Tone.PRIMARY),
+                (p.getAssurance() != null && !p.getAssurance().isBlank() && !"Aucune".equalsIgnoreCase(p.getAssurance()))
+                        ? new PillBadge(p.getAssurance(), PillBadge.Tone.NEUTRAL) : null,
+                hasAllergy(p) ? new PillBadge("Allergie : " + p.getAllergies(), PillBadge.Tone.DANGER, true) : null,
+                p.isArchive() ? new PillBadge("Archivé", PillBadge.Tone.WARNING, true) : null
+        );
 
-        AvatarCircle av = new AvatarCircle(p.getNomComplet(), 42);
-
-        JPanel titleStack = new JPanel(new GridLayout(2, 1, 0, 2));
-        titleStack.setOpaque(false);
-        JLabel lblNom = new JLabel(p.getNomComplet());
-        lblNom.setFont(Theme.FONT_SECTION_TITLE.deriveFont(15.5f));
-        lblNom.setForeground(Theme.TEXT_DARK);
-        JLabel lblMeta = new JLabel(p.getNumeroDossier() + " · " + p.getAge() + " ans (" + p.getSexe() + ")");
-        lblMeta.setFont(Theme.FONT_META);
-        lblMeta.setForeground(Theme.TEXT_MUTED);
-        titleStack.add(lblNom);
-        titleStack.add(lblMeta);
-
-        RoundedButton btnClose = new RoundedButton("", VectorIcons.Type.CLOSE, RoundedButton.Variant.GHOST)
-                .withCompactPadding(5, 7);
-        btnClose.setToolTipText("Fermer le volet");
-        btnClose.addActionListener(e -> fermerTiroir());
-
-        top.add(av, BorderLayout.WEST);
-        top.add(titleStack, BorderLayout.CENTER);
-        top.add(btnClose, BorderLayout.EAST);
-
-        // Badges cliniques
-        JPanel badges = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
-        badges.setOpaque(false);
-        badges.add(new PillBadge("Sang " + p.getGroupeSanguin(), PillBadge.Tone.PRIMARY));
-        if (p.getAssurance() != null && !p.getAssurance().isBlank() && !"Aucune".equalsIgnoreCase(p.getAssurance())) {
-            badges.add(new PillBadge(p.getAssurance(), PillBadge.Tone.NEUTRAL));
+        JPanel rightActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        rightActions.setOpaque(false);
+        if (canEditPatient) {
+            RoundedButton btnModifier = new RoundedButton("Modifier", VectorIcons.Type.EDIT, RoundedButton.Variant.SECONDARY)
+                    .withFont(Theme.FONT_META_SEMIBOLD).withCompactPadding(7, 12);
+            btnModifier.addActionListener(e -> ouvrirDialoguePatient(p));
+            rightActions.add(btnModifier);
         }
-        if (hasAllergy(p)) {
-            badges.add(new PillBadge("Allergie : " + p.getAllergies(), PillBadge.Tone.DANGER, true));
+        if (onScheduleForPatient != null) {
+            RoundedButton btnRdv = new RoundedButton("Planifier RDV", VectorIcons.Type.AGENDA, RoundedButton.Variant.SOFT_PRIMARY)
+                    .withFont(Theme.FONT_META_SEMIBOLD).withCompactPadding(7, 12);
+            btnRdv.addActionListener(e -> onScheduleForPatient.accept(p));
+            rightActions.add(btnRdv);
+        }
+        if (canDeletePatient) {
+            RoundedButton btnSupprimer = new RoundedButton("Supprimer", VectorIcons.Type.TRASH, RoundedButton.Variant.DANGER)
+                    .withFont(Theme.FONT_META_SEMIBOLD).withCompactPadding(7, 12);
+            btnSupprimer.addActionListener(e -> supprimerPatient(p));
+            rightActions.add(btnSupprimer);
         }
 
-        // Boutons d'action
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        actions.setOpaque(false);
+        RoundedPanel header = DetailPageLayout.buildHeader(
+                new AvatarCircle(p.getNomComplet(), 44),
+                p.getNomComplet(),
+                p.getNumeroDossier() + " · " + p.getAge() + " ans (" + p.getSexe() + ")",
+                badges,
+                rightActions,
+                this::fermerTiroir
+        );
 
-        RoundedButton btnModifier = new RoundedButton("Modifier", VectorIcons.Type.EDIT, RoundedButton.Variant.SECONDARY)
-                .withFont(Theme.FONT_META_SEMIBOLD)
-                .withCompactPadding(6, 11);
-        btnModifier.addActionListener(e -> ouvrirDialoguePatient(p));
-
-        RoundedButton btnRdv = new RoundedButton("Planifier RDV", VectorIcons.Type.AGENDA, RoundedButton.Variant.SOFT_PRIMARY)
-                .withFont(Theme.FONT_META_SEMIBOLD)
-                .withCompactPadding(6, 11);
-        btnRdv.addActionListener(e -> {
-            if (onScheduleForPatient != null) onScheduleForPatient.accept(p);
-        });
-
-        RoundedButton btnSupprimer = new RoundedButton("Supprimer", VectorIcons.Type.TRASH, RoundedButton.Variant.DANGER)
-                .withFont(Theme.FONT_META_SEMIBOLD)
-                .withCompactPadding(6, 11);
-        btnSupprimer.setToolTipText("Supprimer ce dossier patient");
-        btnSupprimer.addActionListener(e -> supprimerPatient(p));
-
-        actions.add(btnModifier);
-        if (onScheduleForPatient != null) actions.add(btnRdv);
-        if (canDeletePatient) actions.add(btnSupprimer);
-
-        JPanel stack = new JPanel();
-        stack.setOpaque(false);
-        stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
-        top.setAlignmentX(Component.LEFT_ALIGNMENT);
-        badges.setAlignmentX(Component.LEFT_ALIGNMENT);
-        actions.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        stack.add(top);
-        stack.add(Box.createVerticalStrut(10));
-        stack.add(badges);
-        stack.add(Box.createVerticalStrut(12));
-        stack.add(actions);
-
-        detailHeaderBox.add(stack, BorderLayout.CENTER);
-        detailDrawer.setVisible(true);
+        detailHeaderBox.add(header, BorderLayout.CENTER);
+        workspaceCards.show(workspacePanel, "DETAIL");
         detailTabs.setSelectedIndex(0);
         afficherOngletDetail(0);
         chargerHistoriquePatientAsynchrone(p);
@@ -354,7 +351,7 @@ public class PatientPanel extends JPanel {
     private void fermerTiroir() {
         selectedPatient = null;
         tablePatients.clearSelection();
-        detailDrawer.setVisible(false);
+        workspaceCards.show(workspacePanel, "LIST");
         workspacePanel.revalidate();
         workspacePanel.repaint();
     }
@@ -441,7 +438,7 @@ public class PatientPanel extends JPanel {
                         PillBadge.Tone tone = switch (r.getStatut()) {
                             case CONFIRME, TERMINE -> PillBadge.Tone.SUCCESS;
                             case PLANIFIE, EN_COURS -> PillBadge.Tone.WARNING;
-                            case ANNULE -> PillBadge.Tone.DANGER;
+                            case ANNULE, PATIENT_ABSENT -> PillBadge.Tone.DANGER;
                         };
                         String dateStr = r.getDateHeureDebut() != null ? r.getDateHeureDebut().format(FMT_DT) : "";
                         addTimelineCard(content, dateStr + " (" + r.getDureeMinutes() + " min)",
@@ -690,6 +687,116 @@ public class PatientPanel extends JPanel {
         form.add(c2, gbc);
     }
 
+    private void exporterPatientsCsv() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setSelectedFile(new java.io.File("patients_dentagest.csv"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        java.io.File file = chooser.getSelectedFile();
+        try {
+            ma.emsi.dentagest.util.CsvExportUtils.exporterPatientsCsv(filteredPatients, file);
+            if (statusLogger != null) {
+                statusLogger.accept("Export CSV enregistré : " + file.getName());
+            }
+            JOptionPane.showMessageDialog(this, "Export CSV créé :\n" + file.getAbsolutePath(),
+                    "Export réussi", JOptionPane.INFORMATION_MESSAGE);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Erreur export CSV : " + ex.getMessage(),
+                    "Erreur", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void basculerArchivage(Patient p) {
+        if (p == null) return;
+        boolean target = !p.isArchive();
+        String verb = target ? "Archiver" : "Restaurer";
+        int confirm = JOptionPane.showConfirmDialog(this,
+                verb + " le dossier " + p.getNumeroDossier() + " (" + p.getNomComplet() + ") ?",
+                verb + " le dossier", JOptionPane.YES_NO_OPTION);
+        if (confirm != JOptionPane.YES_OPTION) return;
+        try {
+            patientService.archiverPatient(p.getId(), target);
+            chargerPatientsAsynchrone(target ? null : p.getId());
+            if (onDataChangedCallback != null) onDataChangedCallback.run();
+            if (statusLogger != null) {
+                statusLogger.accept("Dossier " + (target ? "archivé" : "restauré") + " : " + p.getNomComplet());
+            }
+        } catch (ValidationException | DataAccessException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Erreur", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void ouvrirDialogueDocumentsImpression(Patient p) {
+        if (p == null) return;
+        SwingWorker<List<DocumentMedical>, Void> worker = new SwingWorker<>() {
+            @Override
+            protected List<DocumentMedical> doInBackground() {
+                return consultationService.listerDocumentsParPatient(p.getId());
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    List<DocumentMedical> docs = get();
+                    ModernDialog dlg = new ModernDialog(PatientPanel.this,
+                            "Documents à imprimer · " + p.getNomComplet(),
+                            "Accès impression uniquement (Section 4)", 520, 360);
+                    JPanel listPanel = new JPanel();
+                    listPanel.setLayout(new BoxLayout(listPanel, BoxLayout.Y_AXIS));
+                    listPanel.setOpaque(false);
+                    if (docs.isEmpty()) {
+                        listPanel.add(new JLabel("Aucun document médical généré pour ce patient."));
+                    } else {
+                        for (DocumentMedical d : docs) {
+                            RoundedPanel row = new RoundedPanel(new BorderLayout(10, 0), Theme.RADIUS_SM, Theme.BG_LIGHT, Theme.BORDER_COLOR);
+                            row.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+                            row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+                            String type = d instanceof Ordonnance ? "Ordonnance" : "Certificat médical";
+                            String dt = d.getDateEmission() != null ? d.getDateEmission().format(FMT_DATE) : "";
+                            JLabel info = new JLabel(type + " · " + dt);
+                            info.setFont(Theme.FONT_UI_SEMIBOLD);
+                            RoundedButton btnOpen = new RoundedButton("Ouvrir / Imprimer", VectorIcons.Type.PDF, RoundedButton.Variant.PRIMARY)
+                                    .withFont(Theme.FONT_SMALL_MEDIUM).withCompactPadding(4, 10);
+                            btnOpen.addActionListener(ev -> ouvrirPdf(d.getCheminPdf()));
+                            row.add(info, BorderLayout.CENTER);
+                            row.add(btnOpen, BorderLayout.EAST);
+                            listPanel.add(row);
+                            listPanel.add(Box.createVerticalStrut(8));
+                        }
+                    }
+                    dlg.setBody(listPanel);
+                    RoundedButton btnClose = new RoundedButton("Fermer", RoundedButton.Variant.SECONDARY);
+                    btnClose.addActionListener(ev -> dlg.dispose());
+                    dlg.addFooterButton(btnClose);
+                    dlg.setVisible(true);
+                } catch (Exception ex) {
+                    JOptionPane.showMessageDialog(PatientPanel.this, "Erreur chargement documents : " + ex.getMessage(),
+                            "Erreur", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        };
+        worker.execute();
+    }
+
+    private void ouvrirPdf(String chemin) {
+        if (chemin == null || chemin.isBlank()) {
+            JOptionPane.showMessageDialog(this, "Aucun fichier PDF associé à ce document.", "PDF introuvable", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        java.io.File f = new java.io.File(chemin);
+        if (!f.exists()) {
+            JOptionPane.showMessageDialog(this, "Fichier PDF introuvable sur le disque :\n" + f.getAbsolutePath(),
+                    "PDF introuvable", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        try {
+            if (Desktop.isDesktopSupported()) {
+                Desktop.getDesktop().open(f);
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Impossible d'ouvrir le PDF : " + ex.getMessage(), "Erreur", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
     private void supprimerPatient(Patient p) {
         int confirm = JOptionPane.showConfirmDialog(this,
                 "Supprimer définitivement le dossier " + p.getNumeroDossier() + " (" + p.getNomComplet() + ") ?\n"
@@ -706,8 +813,13 @@ public class PatientPanel extends JPanel {
             }
             if (onDataChangedCallback != null) onDataChangedCallback.run();
         } catch (DataAccessException ex) {
-            JOptionPane.showMessageDialog(this, ex.getMessage(),
-                    "Suppression impossible", JOptionPane.WARNING_MESSAGE);
+            int arch = JOptionPane.showConfirmDialog(this,
+                    "Ce patient possède des factures ou consultations et ne peut pas être supprimé (RG-07).\n"
+                            + "Voulez-vous l'archiver à la place ?",
+                    "Archivage recommandé", JOptionPane.YES_NO_OPTION, JOptionPane.INFORMATION_MESSAGE);
+            if (arch == JOptionPane.YES_OPTION) {
+                basculerArchivage(p);
+            }
         }
     }
 
@@ -773,9 +885,11 @@ public class PatientPanel extends JPanel {
     }
 
     private void appliquerFiltresEtTri() {
+        boolean showArchived = chkAfficherArchives.isSelected();
         Predicate<Patient> pred = PatientService.predicatMotCle(txtRecherche.getText())
                 .and(PatientService.predicatAssurance((String) cbFiltreAssurance.getSelectedItem()))
-                .and(PatientService.predicatGroupeSanguin((String) cbFiltreGroupeSanguin.getSelectedItem()));
+                .and(PatientService.predicatGroupeSanguin((String) cbFiltreGroupeSanguin.getSelectedItem()))
+                .and(p -> showArchived || !p.isArchive());
 
         Comparator<Patient> comp = switch (cbTri.getSelectedIndex()) {
             case 1 -> PatientService.COMPARATEUR_NOM_DESC;

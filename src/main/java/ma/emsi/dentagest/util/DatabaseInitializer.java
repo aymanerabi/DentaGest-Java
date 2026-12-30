@@ -25,6 +25,33 @@ public final class DatabaseInitializer {
             seedInitialData(conn);
         } else {
             ajouterCompteAymaneSiAbsent(conn);
+            appliquerMigrationsSchema(conn);
+        }
+    }
+
+    /**
+     * Ajoute de manière idempotente les colonnes introduites après la création initiale de la base
+     * (ex. {@code patient.archive} pour l'archivage doux EF-08 / RG-07).
+     */
+    private static void appliquerMigrationsSchema(Connection conn) throws SQLException {
+        DatabaseMetaData meta = conn.getMetaData();
+        boolean hasArchive = false;
+        try (ResultSet cols = meta.getColumns(null, null, "patient", "archive")) {
+            if (cols.next()) {
+                hasArchive = true;
+            }
+        }
+        if (!hasArchive) {
+            try (ResultSet cols = meta.getColumns(null, null, "PATIENT", "ARCHIVE")) {
+                if (cols.next()) {
+                    hasArchive = true;
+                }
+            }
+        }
+        if (!hasArchive) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("ALTER TABLE patient ADD COLUMN archive BOOLEAN NOT NULL DEFAULT FALSE");
+            }
         }
     }
 
@@ -114,7 +141,8 @@ public final class DatabaseInitializer {
                     assurance VARCHAR(80) DEFAULT 'Aucune',
                     antecedents_medicaux TEXT,
                     allergies TEXT,
-                    date_inscription DATE NOT NULL DEFAULT CURRENT_DATE
+                    date_inscription DATE NOT NULL DEFAULT CURRENT_DATE,
+                    archive BOOLEAN NOT NULL DEFAULT FALSE
                 )
                 """,
                 """

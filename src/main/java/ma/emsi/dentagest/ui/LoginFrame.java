@@ -29,6 +29,7 @@ public class LoginFrame extends JFrame {
     private final RoundedPanel errorBox = new RoundedPanel(new BorderLayout(8, 0), Theme.RADIUS_MD, Theme.DANGER_BG, Theme.DANGER_BORDER);
     private final JLabel lblMessage = new JLabel();
     private final RoundedButton btnConnexion = new RoundedButton("Se connecter", RoundedButton.Variant.PRIMARY);
+    private Timer lockoutTimer;
 
     public LoginFrame(AuthentificationService authService) {
         this.authService = authService;
@@ -197,6 +198,10 @@ public class LoginFrame extends JFrame {
     }
 
     private void lancerAuthentification() {
+        if (authService.estBloqueTemporairement()) {
+            demarrerCompteAReboursBlocage();
+            return;
+        }
         String username = txtUsername.getText().trim();
         String password = new String(txtPassword.getPassword());
 
@@ -217,6 +222,7 @@ public class LoginFrame extends JFrame {
                 btnConnexion.setText("Se connecter");
                 try {
                     Utilisateur connecte = get();
+                    if (lockoutTimer != null) lockoutTimer.stop();
                     MainFrame mainFrame = new MainFrame(authService, connecte);
                     mainFrame.setVisible(true);
                     dispose();
@@ -227,11 +233,43 @@ public class LoginFrame extends JFrame {
                             ? cause.getMessage()
                             : "Erreur : " + cause.getMessage());
                     errorBox.setVisible(true);
+                    if (authService.estBloqueTemporairement()) {
+                        demarrerCompteAReboursBlocage();
+                    }
                     revalidate();
                     repaint();
                 }
             }
         };
         worker.execute();
+    }
+
+    private void demarrerCompteAReboursBlocage() {
+        if (lockoutTimer != null && lockoutTimer.isRunning()) {
+            return;
+        }
+        txtUsername.setEnabled(false);
+        txtPassword.setEnabled(false);
+        btnConnexion.setEnabled(false);
+        Runnable updateText = () -> {
+            long restant = authService.getSecondesBlocageRestantes();
+            if (restant <= 0) {
+                if (lockoutTimer != null) lockoutTimer.stop();
+                txtUsername.setEnabled(true);
+                txtPassword.setEnabled(true);
+                btnConnexion.setEnabled(true);
+                btnConnexion.setText("Se connecter");
+                errorBox.setVisible(false);
+            } else {
+                btnConnexion.setText("Bloqué (" + restant + " s)");
+                lblMessage.setText("3 échecs consécutifs · Saisie bloquée pendant " + restant + " s (EF-01).");
+                errorBox.setVisible(true);
+            }
+            revalidate();
+            repaint();
+        };
+        updateText.run();
+        lockoutTimer = new Timer(1000, e -> updateText.run());
+        lockoutTimer.start();
     }
 }

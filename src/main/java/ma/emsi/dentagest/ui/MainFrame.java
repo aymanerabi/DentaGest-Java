@@ -39,12 +39,13 @@ public class MainFrame extends JFrame {
     private final CardLayout cardLayout = new CardLayout();
     private final JPanel contentCards = new JPanel(cardLayout);
 
-    private Sidebar sidebar;
+    private TopNavBar navBar;
     private DashboardPanel dashboardPanel;
     private PatientPanel patientPanel;
     private AgendaPanel agendaPanel;
     private ConsultationPanel consultationPanel;
     private CaissePanel caissePanel;
+    private CatalogueActesPanel catalogueActesPanel;
     private AdminPanel adminPanel;
 
     public MainFrame(AuthentificationService authService, Utilisateur utilisateurConnecte) {
@@ -69,52 +70,30 @@ public class MainFrame extends JFrame {
         JPanel root = new JPanel(new BorderLayout(0, 0));
         root.setBackground(Theme.BG_LIGHT);
 
-        sidebar = new Sidebar(
+        navBar = new TopNavBar(
                 authService,
                 utilisateurConnecte,
                 (cardKey, pageTitle) -> {
+                    ensurePanelLoaded(cardKey);
                     lblPageTitle.setText(pageTitle);
                     lblPageTitle.revalidate();
                     cardLayout.show(contentCards, cardKey);
                 },
                 this::seDeconnecter
         );
-        root.add(sidebar, BorderLayout.WEST);
+        root.add(navBar, BorderLayout.NORTH);
 
         JPanel mainArea = new JPanel(new BorderLayout(0, 0));
         mainArea.setBackground(Theme.BG_LIGHT);
-        mainArea.add(construireTopBar(), BorderLayout.NORTH);
 
-        Runnable synchroniserTousLesModules = this::synchroniserModules;
-
-        boolean canClinical = authService.aAccesAuModule(utilisateurConnecte, "CONSULTATIONS");
-        boolean canDeletePatient = utilisateurConnecte.getRole() != RoleUtilisateur.SECRETAIRE;
-
-        dashboardPanel = new DashboardPanel(utilisateurConnecte, this::mettreAJourStatut, this::naviguerVers, this::ouvrirFactureDansCaisse);
-        patientPanel = new PatientPanel(this::mettreAJourStatut, synchroniserTousLesModules,
-                this::planifierRdvPourPatient, canClinical, canDeletePatient);
-        agendaPanel = new AgendaPanel(authService, utilisateurConnecte, this::mettreAJourStatut,
-                synchroniserTousLesModules, canClinical ? this::demarrerConsultationDepuisRdv : null);
-        caissePanel = new CaissePanel(this::mettreAJourStatut, synchroniserTousLesModules);
-
+        // Chargement paresseux : seul le module d'accueil autorisé pour le profil est chargé à la connexion.
+        // Les autres modules sont créés à la première navigation pour un démarrage instantané.
+        String defaultCard = authService.getModuleAccueil(utilisateurConnecte);
         contentCards.setBackground(Theme.BG_LIGHT);
-        contentCards.add(dashboardPanel, "DASHBOARD");
-        contentCards.add(patientPanel, "PATIENTS");
-        contentCards.add(agendaPanel, "AGENDA");
-
-        if (authService.aAccesAuModule(utilisateurConnecte, "CONSULTATIONS")) {
-            consultationPanel = new ConsultationPanel(authService, utilisateurConnecte,
-                    this::mettreAJourStatut, synchroniserTousLesModules, this::ouvrirFactureDansCaisse);
-            contentCards.add(consultationPanel, "CONSULTATIONS");
-        }
-
-        contentCards.add(caissePanel, "CAISSE");
-
-        if (utilisateurConnecte.getRole() == RoleUtilisateur.ADMINISTRATEUR) {
-            adminPanel = new AdminPanel(authService, utilisateurConnecte,
-                    this::mettreAJourStatut, synchroniserTousLesModules);
-            contentCards.add(adminPanel, "ADMIN");
-        }
+        ensurePanelLoaded(defaultCard);
+        String defaultTitle = navBar.setActiveCard(defaultCard);
+        lblPageTitle.setText(defaultTitle);
+        cardLayout.show(contentCards, defaultCard);
 
         mainArea.add(contentCards, BorderLayout.CENTER);
         mainArea.add(construireStatusBar(), BorderLayout.SOUTH);
@@ -123,8 +102,75 @@ public class MainFrame extends JFrame {
         setContentPane(root);
     }
 
+    private void ensurePanelLoaded(String cardKey) {
+        if (cardKey == null || !authService.aAccesAuModule(utilisateurConnecte, cardKey)) return;
+        Runnable synchroniserTousLesModules = this::synchroniserModules;
+        boolean canClinical = authService.aAccesAuModule(utilisateurConnecte, "HISTORIQUE_MEDICAL");
+        boolean canEditPatients = authService.peutModifierModule(utilisateurConnecte, "PATIENTS");
+        boolean canEditAgenda = authService.peutModifierModule(utilisateurConnecte, "AGENDA");
+        boolean canEditCaisse = authService.peutModifierModule(utilisateurConnecte, "CAISSE");
+        boolean canDeletePatient = canEditPatients && utilisateurConnecte.getRole() != RoleUtilisateur.SECRETAIRE;
+
+        switch (cardKey) {
+            case "DASHBOARD" -> {
+                if (dashboardPanel == null) {
+                    dashboardPanel = new DashboardPanel(utilisateurConnecte, this::mettreAJourStatut,
+                            this::naviguerVers, this::ouvrirFactureDansCaisse);
+                    contentCards.add(dashboardPanel, "DASHBOARD");
+                }
+            }
+            case "PATIENTS" -> {
+                if (patientPanel == null) {
+                    patientPanel = new PatientPanel(this::mettreAJourStatut, synchroniserTousLesModules,
+                            canEditAgenda ? this::planifierRdvPourPatient : null,
+                            canClinical, canDeletePatient, canEditPatients);
+                    contentCards.add(patientPanel, "PATIENTS");
+                }
+            }
+            case "AGENDA" -> {
+                if (agendaPanel == null) {
+                    agendaPanel = new AgendaPanel(authService, utilisateurConnecte, this::mettreAJourStatut,
+                            synchroniserTousLesModules,
+                            canClinical ? this::demarrerConsultationDepuisRdv : null,
+                            canEditAgenda);
+                    contentCards.add(agendaPanel, "AGENDA");
+                }
+            }
+            case "CONSULTATIONS" -> {
+                if (consultationPanel == null && authService.aAccesAuModule(utilisateurConnecte, "CONSULTATIONS")) {
+                    consultationPanel = new ConsultationPanel(authService, utilisateurConnecte,
+                            this::mettreAJourStatut, synchroniserTousLesModules, this::ouvrirFactureDansCaisse);
+                    contentCards.add(consultationPanel, "CONSULTATIONS");
+                }
+            }
+            case "CAISSE" -> {
+                if (caissePanel == null) {
+                    caissePanel = new CaissePanel(this::mettreAJourStatut, synchroniserTousLesModules, canEditCaisse);
+                    contentCards.add(caissePanel, "CAISSE");
+                }
+            }
+            case "CATALOGUE" -> {
+                if (catalogueActesPanel == null && authService.aAccesAuModule(utilisateurConnecte, "CATALOGUE")) {
+                    boolean canEditCat = authService.peutModifierModule(utilisateurConnecte, "CATALOGUE");
+                    catalogueActesPanel = new CatalogueActesPanel(this::mettreAJourStatut, synchroniserTousLesModules, canEditCat);
+                    contentCards.add(catalogueActesPanel, "CATALOGUE");
+                }
+            }
+            case "ADMIN" -> {
+                if (adminPanel == null && authService.aAccesAuModule(utilisateurConnecte, "ADMIN")) {
+                    adminPanel = new AdminPanel(authService, utilisateurConnecte,
+                            this::mettreAJourStatut, synchroniserTousLesModules);
+                    contentCards.add(adminPanel, "ADMIN");
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
     public void naviguerVers(String cardKey) {
-        String title = sidebar.setActiveCard(cardKey);
+        ensurePanelLoaded(cardKey);
+        String title = navBar.setActiveCard(cardKey);
         lblPageTitle.setText(title);
         lblPageTitle.revalidate();
         cardLayout.show(contentCards, cardKey);
@@ -136,8 +182,8 @@ public class MainFrame extends JFrame {
     }
 
     private void demarrerConsultationDepuisRdv(RendezVous rdv) {
-        if (consultationPanel == null) return;
         naviguerVers("CONSULTATIONS");
+        if (consultationPanel == null) return;
         SwingUtilities.invokeLater(() -> consultationPanel.ouvrirNouvelleConsultationPourRdv(rdv));
     }
 
@@ -184,7 +230,9 @@ public class MainFrame extends JFrame {
         lblStatus.setFont(Theme.FONT_SMALL);
         lblStatus.setForeground(Theme.TEXT_MUTED);
 
-        JLabel lblDb = new JLabel(DatabaseConnection.getDatabaseModeLabel()) {
+        String dateJour = LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.FRENCH));
+        String dateLabel = Character.toUpperCase(dateJour.charAt(0)) + dateJour.substring(1);
+        JLabel lblDb = new JLabel(dateLabel + "   ·   " + DatabaseConnection.getDatabaseModeLabel()) {
             @Override
             public Dimension getPreferredSize() {
                 Dimension d = super.getPreferredSize();
@@ -205,6 +253,7 @@ public class MainFrame extends JFrame {
         if (agendaPanel != null) agendaPanel.rechargerReferentielsEtAgenda();
         if (consultationPanel != null) consultationPanel.rechargerDonnees();
         if (caissePanel != null) caissePanel.rechargerDonneesCaisse();
+        if (catalogueActesPanel != null) catalogueActesPanel.rechargerActes();
         if (adminPanel != null) adminPanel.rechargerUtilisateurs();
     }
 

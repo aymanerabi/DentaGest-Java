@@ -8,7 +8,8 @@ public enum StatutRendezVous {
     CONFIRME("Confirmé"),
     EN_COURS("En cours"),
     TERMINE("Terminé"),
-    ANNULE("Annulé");
+    ANNULE("Annulé"),
+    PATIENT_ABSENT("Patient absent");
 
     private final String libelle;
 

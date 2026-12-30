@@ -47,8 +47,8 @@ class AgendaServiceTest {
     @Test
     @DisplayName("Détection de chevauchement horaire : lève RendezVousChevauchementException")
     void testPlanifierRendezVousChevauchement() {
-        // Dr Alami (id=2) a déjà un RDV aujourd'hui de 09:00 à 09:30
-        LocalDateTime creneauEnConflit = LocalDate.now().atTime(9, 15);
+        // Dr Adam (id=2) a déjà un RDV demain de 11:30 à 12:15
+        LocalDateTime creneauEnConflit = LocalDate.now().plusDays(1).atTime(11, 45);
         RendezVous rdvConflit = new RendezVous(
                 null, 1, 2, creneauEnConflit, 30,
                 "Consultation en conflit horaire", StatutRendezVous.PLANIFIE, "Test conflit"
@@ -56,7 +56,7 @@ class AgendaServiceTest {
 
         assertThrows(RendezVousChevauchementException.class,
                 () -> agendaService.planifierRendezVous(rdvConflit),
-                "Un créneau qui chevauche 09:00-09:30 doit lever RendezVousChevauchementException");
+                "Un créneau qui chevauche 11:30-12:15 doit lever RendezVousChevauchementException");
     }
 
     @Test

@@ -25,7 +25,9 @@ import java.awt.*;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.DecimalFormat;
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -67,7 +69,9 @@ public class DashboardPanel extends JPanel {
     private final JPanel todayAgendaList = new ViewportListPanel();
     private final JPanel bottomRightList = new ViewportListPanel();
 
-    private final SegmentedControl chartSwitch = new SegmentedControl("Par spécialité", "Par règlement");
+    private final JComboBox<String> chartSwitch = new JComboBox<>(new String[]{
+            "Par spécialité", "Par règlement", "Recettes / jour", "Recettes / mois", "Actes les plus réalisés", "Activité / dentiste"
+    });
     private DonneesDashboard lastData;
 
     public DashboardPanel(Utilisateur utilisateurConnecte, Consumer<String> statusLogger,
@@ -102,20 +106,20 @@ public class DashboardPanel extends JPanel {
         kpiGrid.setOpaque(false);
 
         if (isDentiste()) {
-            kpiGrid.add(Theme.createKpiCard("Mes RDV du jour", lblKpi1, lblKpi1Meta, null, null));
-            kpiGrid.add(Theme.createKpiCard("Mes consultations", lblKpi2, lblKpi2Meta, null, null));
-            kpiGrid.add(Theme.createKpiCard("Dossiers patients", lblKpi3, lblKpi3Meta, null, null));
-            kpiGrid.add(Theme.createKpiCard("Actes réalisés", lblKpi4, lblKpi4Meta, null, null));
+            kpiGrid.add(Theme.createKpiCard("Mes RDV du jour", lblKpi1, lblKpi1Meta, VectorIcons.Type.AGENDA, Theme.PRIMARY));
+            kpiGrid.add(Theme.createKpiCard("Mes consultations", lblKpi2, lblKpi2Meta, VectorIcons.Type.CONSULTATION, Theme.ACCENT));
+            kpiGrid.add(Theme.createKpiCard("Dossiers patients", lblKpi3, lblKpi3Meta, VectorIcons.Type.PATIENTS, Theme.SUCCESS));
+            kpiGrid.add(Theme.createKpiCard("Actes réalisés", lblKpi4, lblKpi4Meta, VectorIcons.Type.CHECK, Theme.PRIMARY));
         } else if (isSecretaire()) {
-            kpiGrid.add(Theme.createKpiCard("Accueil · RDV du jour", lblKpi1, lblKpi1Meta, null, null));
-            kpiGrid.add(Theme.createKpiCard("Total encaissé", lblKpi2, lblKpi2Meta, null, null));
-            kpiGrid.add(Theme.createKpiCard("Reste à recouvrer", lblKpi3, lblKpi3Meta, null, null));
-            kpiGrid.add(Theme.createKpiCard("Dossiers patients", lblKpi4, lblKpi4Meta, null, null));
+            kpiGrid.add(Theme.createKpiCard("Accueil · RDV du jour", lblKpi1, lblKpi1Meta, VectorIcons.Type.AGENDA, Theme.PRIMARY));
+            kpiGrid.add(Theme.createKpiCard("Total encaissé", lblKpi2, lblKpi2Meta, VectorIcons.Type.CHECK, Theme.SUCCESS));
+            kpiGrid.add(Theme.createKpiCard("Reste à recouvrer", lblKpi3, lblKpi3Meta, VectorIcons.Type.ALERT, Theme.WARNING));
+            kpiGrid.add(Theme.createKpiCard("Dossiers patients", lblKpi4, lblKpi4Meta, VectorIcons.Type.PATIENTS, Theme.ACCENT));
         } else {
-            kpiGrid.add(Theme.createKpiCard("Chiffre d'affaires", lblKpi1, lblKpi1Meta, null, null));
-            kpiGrid.add(Theme.createKpiCard("Total encaissé", lblKpi2, lblKpi2Meta, null, null));
-            kpiGrid.add(Theme.createKpiCard("Reste à recouvrer", lblKpi3, lblKpi3Meta, null, null));
-            kpiGrid.add(Theme.createKpiCard("Agenda du jour", lblKpi4, lblKpi4Meta, null, null));
+            kpiGrid.add(Theme.createKpiCard("Chiffre d'affaires", lblKpi1, lblKpi1Meta, VectorIcons.Type.CAISSE, Theme.PRIMARY));
+            kpiGrid.add(Theme.createKpiCard("Total encaissé", lblKpi2, lblKpi2Meta, VectorIcons.Type.CHECK, Theme.SUCCESS));
+            kpiGrid.add(Theme.createKpiCard("Reste à recouvrer", lblKpi3, lblKpi3Meta, VectorIcons.Type.ALERT, Theme.WARNING));
+            kpiGrid.add(Theme.createKpiCard("Agenda du jour", lblKpi4, lblKpi4Meta, VectorIcons.Type.AGENDA, Theme.ACCENT));
         }
         add(kpiGrid, BorderLayout.NORTH);
 
@@ -130,12 +134,14 @@ public class DashboardPanel extends JPanel {
         JPanel barHeaderRight = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         barHeaderRight.setOpaque(false);
 
+        chartSwitch.setFont(Theme.FONT_META_SEMIBOLD);
+        chartSwitch.setPreferredSize(new Dimension(176, 30));
         if (isSecretaire()) {
-            chartSwitch.setSelectedIndex(1, false);
+            chartSwitch.setSelectedIndex(1);
         }
-        chartSwitch.addSelectionListener(idx -> {
+        chartSwitch.addActionListener(e -> {
             if (lastData != null) {
-                renderBarChart(lastData, idx == 0);
+                renderBarChart(lastData, chartSwitch.getSelectedIndex());
             }
         });
 
@@ -239,55 +245,57 @@ public class DashboardPanel extends JPanel {
             @Override
             protected DonneesDashboard doInBackground() {
                 Integer myDentistId = isDentiste() && utilisateurConnecte != null ? utilisateurConnecte.getId() : null;
-                List<RendezVous> rdvsJour = agendaService.obtenirRendezVousDuJour(myDentistId);
+                LocalDate aujourdhui = LocalDate.now();
 
+                // Charge chaque table UNE SEULE FOIS par rafraîchissement
+                List<RendezVous> tousRdvs = agendaService.listerTousLesRendezVous();
                 List<Consultation> toutesConsults = consultationService.listerToutesLesConsultations();
+                List<Facture> toutesFactures = caisseService.listerToutesLesFactures();
+                List<Paiement> tousPaiements = caisseService.listerTousLesPaiements();
+                int nbPatients = statistiquesService.compterPatientsTotal();
+
+                List<RendezVous> rdvsJour = tousRdvs.stream()
+                        .filter(r -> r.getDateHeureDebut() != null
+                                && r.getDateHeureDebut().toLocalDate().equals(aujourdhui))
+                        .filter(r -> myDentistId == null || Objects.equals(r.getDentisteId(), myDentistId))
+                        .sorted(Comparator.comparing(RendezVous::getDateHeureDebut))
+                        .toList();
+
                 List<Consultation> mesConsults = myDentistId != null
                         ? toutesConsults.stream().filter(c -> Objects.equals(c.getDentisteId(), myDentistId)).toList()
                         : toutesConsults;
 
-                Map<CategorieActe, BigDecimal> revenusCat;
-                Map<StatutRendezVous, Long> rdvsStatut;
-                if (myDentistId != null) {
-                    revenusCat = mesConsults.stream()
-                            .flatMap(c -> c.getActesRealises().stream())
-                            .filter(ar -> ar.getActe() != null && ar.getActe().getCategorie() != null)
-                            .collect(Collectors.groupingBy(
-                                    ar -> ar.getActe().getCategorie(),
-                                    () -> new EnumMap<>(CategorieActe.class),
-                                    Collectors.reducing(BigDecimal.ZERO, ActeRealise::getSousTotal, BigDecimal::add)
-                            ));
-                    rdvsStatut = agendaService.construireAgendaDentiste(myDentistId).values().stream()
-                            .flatMap(List::stream)
-                            .filter(r -> r.getStatut() != null)
-                            .collect(Collectors.groupingBy(
-                                    RendezVous::getStatut,
-                                    () -> new EnumMap<>(StatutRendezVous.class),
-                                    Collectors.counting()
-                            ));
-                } else {
-                    revenusCat = statistiquesService.grouperRevenusParCategorieActe();
-                    rdvsStatut = statistiquesService.compterRendezVousParStatut();
-                }
+                List<RendezVous> rdvsCible = myDentistId != null
+                        ? tousRdvs.stream().filter(r -> Objects.equals(r.getDentisteId(), myDentistId)).toList()
+                        : tousRdvs;
+
+                Map<CategorieActe, BigDecimal> revenusCat =
+                        StatistiquesService.grouperRevenusParCategorieActe(mesConsults);
+                Map<StatutRendezVous, Long> rdvsStatut =
+                        StatistiquesService.compterRendezVousParStatut(rdvsCible);
 
                 BigDecimal myProduction = mesConsults.stream()
                         .map(Consultation::calculerMontantTotal)
                         .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-                List<Facture> impayees = caisseService.listerToutesLesFactures().stream()
+                List<Facture> impayees = toutesFactures.stream()
                         .filter(f -> f.getStatut() == StatutFacture.NON_PAYEE
                                 || f.getStatut() == StatutFacture.PARTIELLEMENT_PAYEE)
                         .toList();
 
                 return new DonneesDashboard(
-                        statistiquesService.calculerChiffreAffairesTotal(),
-                        statistiquesService.calculerTotalEncaisse(),
-                        statistiquesService.calculerTotalResteARecouvrer(),
-                        statistiquesService.calculerMontantMoyenFacture(),
-                        statistiquesService.compterPatientsTotal(),
-                        statistiquesService.compterConsultationsTotal(),
-                        statistiquesService.grouperEncaissementsParMode(),
+                        StatistiquesService.calculerChiffreAffairesTotal(toutesFactures),
+                        StatistiquesService.calculerTotalEncaisse(tousPaiements),
+                        StatistiquesService.calculerTotalResteARecouvrer(toutesFactures),
+                        StatistiquesService.calculerMontantMoyenFacture(toutesFactures),
+                        nbPatients,
+                        toutesConsults.size(),
+                        StatistiquesService.grouperEncaissementsParMode(tousPaiements),
                         revenusCat,
+                        StatistiquesService.grouperRecettesParJour(tousPaiements),
+                        StatistiquesService.grouperRecettesParMois(tousPaiements),
+                        StatistiquesService.compterActesLesPlusRealises(mesConsults),
+                        StatistiquesService.grouperActiviteParDentiste(toutesConsults),
                         rdvsStatut,
                         rdvsJour,
                         impayees,
@@ -359,8 +367,8 @@ public class DashboardPanel extends JPanel {
                         lblKpi4Meta.setText(d.nbPatients() + " dossiers patients enregistrés");
                     }
 
-                    boolean bySpecialty = isDentiste() || chartSwitch.getSelectedIndex() == 0;
-                    renderBarChart(d, bySpecialty);
+                    int modeIdx = isDentiste() ? 0 : chartSwitch.getSelectedIndex();
+                    renderBarChart(d, modeIdx);
                     renderRingChart(d);
                     renderTodayAgenda(d.rdvsJour());
                     if (isDentiste()) {
@@ -396,18 +404,20 @@ public class DashboardPanel extends JPanel {
         };
     }
 
-    private void renderBarChart(DonneesDashboard d, boolean bySpecialty) {
+    private void renderBarChart(DonneesDashboard d, int modeIdx) {
         barChartHolder.removeAll();
 
         DefaultCategoryDataset datasetBar = new DefaultCategoryDataset();
-        if (bySpecialty && !d.revenusParCategorie().isEmpty()) {
-            for (Map.Entry<CategorieActe, BigDecimal> entry : d.revenusParCategorie().entrySet()) {
-                datasetBar.addValue(entry.getValue(), "Revenus", abrevierCategorie(entry.getKey()));
-            }
-        } else {
-            for (Map.Entry<ModePaiement, BigDecimal> entry : d.parModePaiement().entrySet()) {
-                datasetBar.addValue(entry.getValue(), "Encaissements", entry.getKey().getLibelle());
-            }
+        switch (modeIdx) {
+            case 1 -> d.parModePaiement().forEach((k, v) -> datasetBar.addValue(v, "Encaissements", k.getLibelle()));
+            case 2 -> d.recettesParJour().forEach((k, v) -> datasetBar.addValue(v, "Recettes/jour", k));
+            case 3 -> d.recettesParMois().forEach((k, v) -> datasetBar.addValue(v, "Recettes/mois", k));
+            case 4 -> d.topActes().forEach((k, v) -> {
+                String shortLabel = k.length() > 14 ? k.substring(0, 14) + "…" : k;
+                datasetBar.addValue(v, "Actes", shortLabel);
+            });
+            case 5 -> d.activiteParDentiste().forEach((k, v) -> datasetBar.addValue(v, "Production", k));
+            default -> d.revenusParCategorie().forEach((k, v) -> datasetBar.addValue(v, "Revenus", abrevierCategorie(k)));
         }
 
         JFreeChart barChart = ChartFactory.createBarChart(
@@ -440,7 +450,7 @@ public class DashboardPanel extends JPanel {
         BarRenderer renderer = (BarRenderer) plot.getRenderer();
         renderer.setBarPainter(new StandardBarPainter());
         renderer.setShadowVisible(false);
-        renderer.setSeriesPaint(0, bySpecialty ? Theme.PRIMARY : new Color(14, 116, 144));
+        renderer.setSeriesPaint(0, modeIdx == 0 ? Theme.PRIMARY : new Color(14, 116, 144));
         renderer.setMaximumBarWidth(0.11);
         renderer.setDefaultItemLabelsVisible(true);
         renderer.setDefaultItemLabelFont(Theme.FONT_SMALL_MEDIUM);
@@ -550,7 +560,7 @@ public class DashboardPanel extends JPanel {
                 PillBadge.Tone tone = switch (r.getStatut()) {
                     case CONFIRME, TERMINE -> PillBadge.Tone.SUCCESS;
                     case PLANIFIE, EN_COURS -> PillBadge.Tone.WARNING;
-                    case ANNULE -> PillBadge.Tone.DANGER;
+                    case ANNULE, PATIENT_ABSENT -> PillBadge.Tone.DANGER;
                 };
                 PillBadge statusLbl = new PillBadge(r.getStatut().getLibelle(), tone);
 
@@ -728,6 +738,10 @@ public class DashboardPanel extends JPanel {
             int nbConsultations,
             Map<ModePaiement, BigDecimal> parModePaiement,
             Map<CategorieActe, BigDecimal> revenusParCategorie,
+            Map<String, BigDecimal> recettesParJour,
+            Map<String, BigDecimal> recettesParMois,
+            Map<String, Long> topActes,
+            Map<String, BigDecimal> activiteParDentiste,
             Map<StatutRendezVous, Long> rdvsParStatut,
             List<RendezVous> rdvsJour,
             List<Facture> impayees,

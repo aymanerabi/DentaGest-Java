@@ -9,6 +9,7 @@ import ma.emsi.dentagest.model.StatutRendezVous;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.*;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -19,6 +20,9 @@ import java.util.stream.Collectors;
  * et prévient tout chevauchement horaire via {@link RendezVousChevauchementException}.
  */
 public class AgendaService {
+
+    public static final LocalTime HEURE_OUVERTURE = LocalTime.of(8, 0);
+    public static final LocalTime HEURE_FERMETURE = LocalTime.of(19, 0);
 
     public static final Comparator<RendezVous> COMPARATEUR_CHRONOLOGIQUE =
             Comparator.comparing(RendezVous::getDateHeureDebut, Comparator.nullsLast(Comparator.naturalOrder()));
@@ -191,6 +195,21 @@ public class AgendaService {
         }
         if (rdv.getMotif() == null || rdv.getMotif().isBlank()) {
             throw new ValidationException("Le motif de consultation est obligatoire.");
+        }
+        // RG-03 : un rendez-vous actif ne peut pas être fixé dans le passé ni hors horaires d'ouverture
+        if (rdv.getStatut() != StatutRendezVous.ANNULE
+                && rdv.getStatut() != StatutRendezVous.TERMINE
+                && rdv.getStatut() != StatutRendezVous.PATIENT_ABSENT) {
+            LocalDateTime debut = rdv.getDateHeureDebut();
+            if (rdv.getId() == null && debut.isBefore(LocalDateTime.now().minusMinutes(1))) {
+                throw new ValidationException("Impossible de planifier un rendez-vous dans le passé (RG-03).");
+            }
+            LocalTime heureDebut = debut.toLocalTime();
+            LocalTime heureFin = rdv.getDateHeureFin().toLocalTime();
+            if (heureDebut.isBefore(HEURE_OUVERTURE) || heureFin.isAfter(HEURE_FERMETURE) || heureFin.isBefore(heureDebut)) {
+                throw new ValidationException(
+                        "Le rendez-vous doit être compris dans les horaires d'ouverture du cabinet (08:00 – 19:00) (RG-03).");
+            }
         }
     }
 

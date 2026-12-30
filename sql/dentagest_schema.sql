@@ -58,6 +58,7 @@ CREATE TABLE patient (
     antecedents_medicaux TEXT,
     allergies TEXT,
     date_inscription DATE NOT NULL DEFAULT (CURRENT_DATE),
+    archive BOOLEAN NOT NULL DEFAULT FALSE,
     INDEX idx_patient_nom (nom, prenom),
     INDEX idx_patient_cin (cin)
 ) ENGINE=InnoDB;

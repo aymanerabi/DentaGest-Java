@@ -2,6 +2,7 @@ package ma.emsi.dentagest.dao;
 
 import ma.emsi.dentagest.exception.DataAccessException;
 import ma.emsi.dentagest.model.Dentiste;
+import ma.emsi.dentagest.model.Patient;
 import ma.emsi.dentagest.model.RendezVous;
 import ma.emsi.dentagest.model.StatutRendezVous;
 import ma.emsi.dentagest.util.DatabaseConnection;
@@ -10,6 +11,7 @@ import java.sql.*;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -77,14 +79,8 @@ public class RendezVousDAOImpl implements RendezVousDAO {
 
     @Override
     public List<RendezVous> findAll() {
-        List<RendezVous> list = new ArrayList<>();
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL);
-             ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                list.add(mapRow(rs));
-            }
-            return list;
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return queryListBatched(conn, SQL_SELECT_ALL, null, null);
         } catch (SQLException e) {
             throw new DataAccessException("Erreur lors de la récupération des rendez-vous.", e);
         }
@@ -93,16 +89,8 @@ public class RendezVousDAOImpl implements RendezVousDAO {
     @Override
     public List<RendezVous> findByDentisteId(Integer dentisteId) {
         if (dentisteId == null) return List.of();
-        List<RendezVous> list = new ArrayList<>();
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_DENTISTE)) {
-            ps.setInt(1, dentisteId);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    list.add(mapRow(rs));
-                }
-            }
-            return list;
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return queryListBatched(conn, SQL_SELECT_BY_DENTISTE, dentisteId, null);
         } catch (SQLException e) {
             throw new DataAccessException("Erreur lors de la récupération de l'agenda du dentiste #" + dentisteId, e);
         }
@@ -111,16 +99,8 @@ public class RendezVousDAOImpl implements RendezVousDAO {
     @Override
     public List<RendezVous> findByDate(LocalDate date) {
         if (date == null) return List.of();
-        List<RendezVous> list = new ArrayList<>();
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_DATE)) {
-            ps.setDate(1, Date.valueOf(date));
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    list.add(mapRow(rs));
-                }
-            }
-            return list;
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return queryListBatched(conn, SQL_SELECT_BY_DATE, null, Date.valueOf(date));
         } catch (SQLException e) {
             throw new DataAccessException("Erreur lors de la récupération des rendez-vous du " + date, e);
         }
@@ -129,17 +109,8 @@ public class RendezVousDAOImpl implements RendezVousDAO {
     @Override
     public List<RendezVous> findByDentisteAndDate(Integer dentisteId, LocalDate date) {
         if (dentisteId == null || date == null) return List.of();
-        List<RendezVous> list = new ArrayList<>();
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_DENTISTE_AND_DATE)) {
-            ps.setInt(1, dentisteId);
-            ps.setDate(2, Date.valueOf(date));
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    list.add(mapRow(rs));
-                }
-            }
-            return list;
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return queryListBatched(conn, SQL_SELECT_BY_DENTISTE_AND_DATE, dentisteId, Date.valueOf(date));
         } catch (SQLException e) {
             throw new DataAccessException("Erreur lors de la récupération des rendez-vous du dentiste #" + dentisteId, e);
         }
@@ -148,19 +119,58 @@ public class RendezVousDAOImpl implements RendezVousDAO {
     @Override
     public List<RendezVous> findByPatientId(Integer patientId) {
         if (patientId == null) return List.of();
-        List<RendezVous> list = new ArrayList<>();
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_PATIENT)) {
-            ps.setInt(1, patientId);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    list.add(mapRow(rs));
-                }
-            }
-            return list;
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return queryListBatched(conn, SQL_SELECT_BY_PATIENT, patientId, null);
         } catch (SQLException e) {
             throw new DataAccessException("Erreur lors de la récupération des rendez-vous du patient #" + patientId, e);
         }
+    }
+
+    private List<RendezVous> queryListBatched(Connection conn, String sql, Integer intParam, Date dateParam)
+            throws SQLException {
+        List<RendezVous> list = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            int idx = 1;
+            if (intParam != null) {
+                ps.setInt(idx++, intParam);
+            }
+            if (dateParam != null) {
+                ps.setDate(idx, dateParam);
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(mapBaseRow(rs));
+                }
+            }
+        }
+        if (list.isEmpty()) {
+            return list;
+        }
+        Map<Integer, Patient> patients = PatientDAOImpl.loadMap(conn);
+        Map<Integer, Dentiste> dentistes = UtilisateurDAOImpl.loadDentistesMap(conn);
+        for (RendezVous rdv : list) {
+            if (rdv.getPatientId() != null) {
+                rdv.setPatient(patients.get(rdv.getPatientId()));
+            }
+            if (rdv.getDentisteId() != null) {
+                rdv.setDentiste(dentistes.get(rdv.getDentisteId()));
+            }
+        }
+        return list;
+    }
+
+    private static RendezVous mapBaseRow(ResultSet rs) throws SQLException {
+        Timestamp ts = rs.getTimestamp("date_heure_debut");
+        return new RendezVous(
+                rs.getInt("id"),
+                rs.getInt("patient_id"),
+                rs.getInt("dentiste_id"),
+                ts != null ? ts.toLocalDateTime() : null,
+                rs.getInt("duree_minutes"),
+                rs.getString("motif"),
+                StatutRendezVous.valueOf(rs.getString("statut")),
+                rs.getString("notes")
+        );
     }
 
     @Override

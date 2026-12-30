@@ -74,8 +74,24 @@ public class PatientService {
         if (patient == null || patient.getId() == null) {
             throw new ValidationException("L'identifiant du patient à modifier est obligatoire.");
         }
+        // RG-01 : le numéro de dossier est unique et ne change jamais
+        patientDAO.findById(patient.getId()).ifPresent(existant -> {
+            if (existant.getNumeroDossier() != null && !existant.getNumeroDossier().isBlank()) {
+                patient.setNumeroDossier(existant.getNumeroDossier());
+            }
+        });
         validerPatient(patient, false);
         return patientDAO.update(patient);
+    }
+
+    /**
+     * Archive ou restaure un dossier patient sans perte d'historique médical/comptable (EF-08 / RG-07).
+     */
+    public Patient archiverPatient(Integer id, boolean archive) throws ValidationException {
+        Patient p = patientDAO.findById(id)
+                .orElseThrow(() -> new ValidationException("Patient introuvable (#" + id + ")."));
+        p.setArchive(archive);
+        return patientDAO.update(p);
     }
 
     public boolean supprimerPatient(Integer id) {

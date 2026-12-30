@@ -8,7 +8,9 @@ import java.math.BigDecimal;
 import java.sql.*;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -26,6 +28,7 @@ public class UtilisateurDAOImpl implements UtilisateurDAO {
     private static final String SQL_SELECT_BY_USERNAME = "SELECT * FROM utilisateur WHERE LOWER(username) = LOWER(?)";
     private static final String SQL_SELECT_ALL = "SELECT * FROM utilisateur ORDER BY nom, prenom";
     private static final String SQL_SELECT_DENTISTES = "SELECT * FROM utilisateur WHERE role = 'DENTISTE' AND actif = TRUE ORDER BY nom, prenom";
+    private static final String SQL_SELECT_ALL_DENTISTES = "SELECT * FROM utilisateur WHERE role = 'DENTISTE' ORDER BY nom, prenom";
 
     private static final String SQL_UPDATE = """
             UPDATE utilisateur SET nom = ?, prenom = ?, cin = ?, telephone = ?, email = ?, adresse = ?,
@@ -200,7 +203,21 @@ public class UtilisateurDAOImpl implements UtilisateurDAO {
         ps.setBoolean(15, u.isActif());
     }
 
-    private Utilisateur mapRow(ResultSet rs) throws SQLException {
+    static Map<Integer, Dentiste> loadDentistesMap(Connection conn) throws SQLException {
+        Map<Integer, Dentiste> map = new HashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL_DENTISTES);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                Utilisateur u = mapRow(rs);
+                if (u instanceof Dentiste d) {
+                    map.put(d.getId(), d);
+                }
+            }
+        }
+        return map;
+    }
+
+    private static Utilisateur mapRow(ResultSet rs) throws SQLException {
         int id = rs.getInt("id");
         String nom = rs.getString("nom");
         String prenom = rs.getString("prenom");

@@ -20,6 +20,7 @@ import java.util.stream.Collectors;
 public class StatistiquesService {
 
     private static final DateTimeFormatter MOIS_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM");
+    private static final DateTimeFormatter JOUR_FORMATTER = DateTimeFormatter.ofPattern("dd/MM");
 
     private final FactureDAO factureDAO;
     private final PaiementDAO paiementDAO;
@@ -46,7 +47,11 @@ public class StatistiquesService {
      * Calcule le chiffre d'affaires total facturé (hors factures annulées) via Stream/reduce.
      */
     public BigDecimal calculerChiffreAffairesTotal() {
-        return factureDAO.findAll().stream()
+        return calculerChiffreAffairesTotal(factureDAO.findAll());
+    }
+
+    public static BigDecimal calculerChiffreAffairesTotal(List<Facture> factures) {
+        return factures.stream()
                 .filter(f -> f.getStatut() != StatutFacture.ANNULEE)
                 .map(Facture::getMontantTotal)
                 .filter(m -> m != null)
@@ -57,7 +62,11 @@ public class StatistiquesService {
      * Calcule la somme totale des encaissements reçus.
      */
     public BigDecimal calculerTotalEncaisse() {
-        return paiementDAO.findAll().stream()
+        return calculerTotalEncaisse(paiementDAO.findAll());
+    }
+
+    public static BigDecimal calculerTotalEncaisse(List<Paiement> paiements) {
+        return paiements.stream()
                 .map(Paiement::getMontant)
                 .filter(m -> m != null)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -67,7 +76,11 @@ public class StatistiquesService {
      * Calcule le total des créances clients (reste à recouvrer sur les factures non soldées).
      */
     public BigDecimal calculerTotalResteARecouvrer() {
-        return factureDAO.findAll().stream()
+        return calculerTotalResteARecouvrer(factureDAO.findAll());
+    }
+
+    public static BigDecimal calculerTotalResteARecouvrer(List<Facture> factures) {
+        return factures.stream()
                 .filter(f -> f.getStatut() != StatutFacture.ANNULEE && f.getStatut() != StatutFacture.PAYEE)
                 .map(Facture::getResteAPayer)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -77,7 +90,11 @@ public class StatistiquesService {
      * Calcule le montant moyen d'une facture via Stream mapToDouble().average().
      */
     public BigDecimal calculerMontantMoyenFacture() {
-        double moyenne = factureDAO.findAll().stream()
+        return calculerMontantMoyenFacture(factureDAO.findAll());
+    }
+
+    public static BigDecimal calculerMontantMoyenFacture(List<Facture> factures) {
+        double moyenne = factures.stream()
                 .filter(f -> f.getStatut() != StatutFacture.ANNULEE && f.getMontantTotal() != null)
                 .mapToDouble(f -> f.getMontantTotal().doubleValue())
                 .average()
@@ -100,7 +117,11 @@ public class StatistiquesService {
      * Regroupe les encaissements par mode de paiement (Espèces, Carte, Chèque, Virement).
      */
     public Map<ModePaiement, BigDecimal> grouperEncaissementsParMode() {
-        return paiementDAO.findAll().stream()
+        return grouperEncaissementsParMode(paiementDAO.findAll());
+    }
+
+    public static Map<ModePaiement, BigDecimal> grouperEncaissementsParMode(List<Paiement> paiements) {
+        return paiements.stream()
                 .filter(p -> p.getModePaiement() != null && p.getMontant() != null)
                 .collect(Collectors.groupingBy(
                         Paiement::getModePaiement,
@@ -113,7 +134,11 @@ public class StatistiquesService {
      * Regroupe les encaissements par mois (format YYYY-MM) pour l'histogramme d'évolution des revenus.
      */
     public Map<String, BigDecimal> grouperRecettesParMois() {
-        Map<String, BigDecimal> brut = paiementDAO.findAll().stream()
+        return grouperRecettesParMois(paiementDAO.findAll());
+    }
+
+    public static Map<String, BigDecimal> grouperRecettesParMois(List<Paiement> paiements) {
+        Map<String, BigDecimal> brut = paiements.stream()
                 .filter(p -> p.getDatePaiement() != null && p.getMontant() != null)
                 .collect(Collectors.groupingBy(
                         p -> p.getDatePaiement().format(MOIS_FORMATTER),
@@ -131,10 +156,71 @@ public class StatistiquesService {
     }
 
     /**
+     * Regroupe les encaissements par jour (EF-24).
+     */
+    public static Map<String, BigDecimal> grouperRecettesParJour(List<Paiement> paiements) {
+        Map<java.time.LocalDate, BigDecimal> brut = paiements.stream()
+                .filter(p -> p.getDatePaiement() != null && p.getMontant() != null)
+                .collect(Collectors.groupingBy(
+                        p -> p.getDatePaiement().toLocalDate(),
+                        Collectors.reducing(BigDecimal.ZERO, Paiement::getMontant, BigDecimal::add)
+                ));
+
+        return brut.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .collect(Collectors.toMap(
+                        e -> e.getKey().format(JOUR_FORMATTER),
+                        Map.Entry::getValue,
+                        (a, b) -> a,
+                        LinkedHashMap::new
+                ));
+    }
+
+    /**
+     * Compte les actes les plus réalisés triés par fréquence décroissante (EF-25).
+     */
+    public static Map<String, Long> compterActesLesPlusRealises(List<Consultation> consultations) {
+        Map<String, Long> brut = consultations.stream()
+                .flatMap(c -> c.getActesRealises().stream())
+                .filter(ar -> ar.getActe() != null && ar.getActe().getCode() != null)
+                .collect(Collectors.groupingBy(
+                        ar -> ar.getActe().getCode() + " · " + ar.getActe().getLibelle(),
+                        Collectors.summingLong(ar -> Math.max(1, ar.getQuantite()))
+                ));
+
+        return brut.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
+                .limit(6)
+                .collect(Collectors.toMap(
+                        Map.Entry::getKey,
+                        Map.Entry::getValue,
+                        (a, b) -> a,
+                        LinkedHashMap::new
+                ));
+    }
+
+    /**
+     * Calcule la production (CA des actes réalisés) par chirurgien-dentiste (EF-25).
+     */
+    public static Map<String, BigDecimal> grouperActiviteParDentiste(List<Consultation> consultations) {
+        return consultations.stream()
+                .filter(c -> c.getDentiste() != null)
+                .collect(Collectors.groupingBy(
+                        c -> "Dr. " + c.getDentiste().getNomComplet(),
+                        LinkedHashMap::new,
+                        Collectors.reducing(BigDecimal.ZERO, Consultation::calculerMontantTotal, BigDecimal::add)
+                ));
+    }
+
+    /**
      * Regroupe le nombre de rendez-vous par statut pour le graphique de répartition de l'agenda.
      */
     public Map<StatutRendezVous, Long> compterRendezVousParStatut() {
-        return rendezVousDAO.findAll().stream()
+        return compterRendezVousParStatut(rendezVousDAO.findAll());
+    }
+
+    public static Map<StatutRendezVous, Long> compterRendezVousParStatut(List<RendezVous> rdvs) {
+        return rdvs.stream()
                 .filter(r -> r.getStatut() != null)
                 .collect(Collectors.groupingBy(
                         RendezVous::getStatut,
@@ -147,7 +233,10 @@ public class StatistiquesService {
      * Regroupe le chiffre d'affaires généré par catégorie d'acte dentaire à partir des consultations.
      */
     public Map<CategorieActe, BigDecimal> grouperRevenusParCategorieActe() {
-        List<Consultation> consultations = consultationDAO.findAll();
+        return grouperRevenusParCategorieActe(consultationDAO.findAll());
+    }
+
+    public static Map<CategorieActe, BigDecimal> grouperRevenusParCategorieActe(List<Consultation> consultations) {
         return consultations.stream()
                 .flatMap(c -> c.getActesRealises().stream())
                 .filter(ar -> ar.getActe() != null && ar.getActe().getCategorie() != null)

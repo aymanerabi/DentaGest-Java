@@ -1,7 +1,9 @@
 package ma.emsi.dentagest.dao;
 
 import ma.emsi.dentagest.exception.DataAccessException;
+import ma.emsi.dentagest.model.Consultation;
 import ma.emsi.dentagest.model.Facture;
+import ma.emsi.dentagest.model.Patient;
 import ma.emsi.dentagest.model.StatutFacture;
 import ma.emsi.dentagest.util.DatabaseConnection;
 
@@ -9,6 +11,7 @@ import java.sql.*;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -142,16 +145,8 @@ public class FactureDAOImpl implements FactureDAO {
     @Override
     public List<Facture> findByPatientId(Integer patientId) {
         if (patientId == null) return List.of();
-        List<Facture> list = new ArrayList<>();
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SQL_SELECT_BY_PATIENT)) {
-            ps.setInt(1, patientId);
-            try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    list.add(mapRow(rs));
-                }
-            }
-            return list;
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return queryListBatched(conn, SQL_SELECT_BY_PATIENT, patientId);
         } catch (SQLException e) {
             throw new DataAccessException("Erreur lors de la récupération des factures du patient #" + patientId, e);
         }
@@ -159,17 +154,53 @@ public class FactureDAOImpl implements FactureDAO {
 
     @Override
     public List<Facture> findAll() {
-        List<Facture> list = new ArrayList<>();
-        try (Connection conn = DatabaseConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(SQL_SELECT_ALL);
-             ResultSet rs = ps.executeQuery()) {
-            while (rs.next()) {
-                list.add(mapRow(rs));
-            }
-            return list;
+        try (Connection conn = DatabaseConnection.getConnection()) {
+            return queryListBatched(conn, SQL_SELECT_ALL, null);
         } catch (SQLException e) {
             throw new DataAccessException("Erreur lors de la récupération des factures.", e);
         }
+    }
+
+    private List<Facture> queryListBatched(Connection conn, String sql, Integer patientId) throws SQLException {
+        List<Facture> list = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            if (patientId != null) {
+                ps.setInt(1, patientId);
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    list.add(mapBaseRow(rs));
+                }
+            }
+        }
+        if (list.isEmpty()) {
+            return list;
+        }
+        Map<Integer, Patient> patients = PatientDAOImpl.loadMap(conn);
+        Map<Integer, Consultation> consultations = ConsultationDAOImpl.loadMap(conn, patients);
+        for (Facture f : list) {
+            if (f.getPatientId() != null) {
+                f.setPatient(patients.get(f.getPatientId()));
+            }
+            if (f.getConsultationId() != null) {
+                f.setConsultation(consultations.get(f.getConsultationId()));
+            }
+        }
+        return list;
+    }
+
+    private static Facture mapBaseRow(ResultSet rs) throws SQLException {
+        Timestamp ts = rs.getTimestamp("date_facture");
+        return new Facture(
+                rs.getInt("id"),
+                rs.getString("numero_facture"),
+                rs.getInt("consultation_id"),
+                rs.getInt("patient_id"),
+                ts != null ? ts.toLocalDateTime() : LocalDateTime.now(),
+                rs.getBigDecimal("montant_total"),
+                rs.getBigDecimal("montant_paye"),
+                StatutFacture.valueOf(rs.getString("statut"))
+        );
     }
 
     @Override
